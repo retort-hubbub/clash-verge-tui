@@ -9,10 +9,27 @@ use anyhow::{Context, Result, bail};
 use cvt_core::model::config::Config;
 
 fn capability_tool(name: &str) -> Result<String> {
-    [format!("/usr/bin/{name}"), format!("/usr/sbin/{name}")]
-        .into_iter()
-        .find(|path| Path::new(path).is_file())
-        .ok_or_else(|| anyhow::anyhow!("{name} is unavailable; install libcap tools"))
+    let standard = [
+        format!("/usr/bin/{name}"),
+        format!("/usr/sbin/{name}"),
+        format!("/bin/{name}"),
+        format!("/sbin/{name}"),
+    ]
+    .into_iter()
+    .find(|path| Path::new(path).is_file());
+    if let Some(path) = standard {
+        return Ok(path);
+    }
+    if let Some(path_env) = std::env::var_os("PATH")
+        && let Some(found) = std::env::split_paths(&path_env)
+            .map(|dir| dir.join(name))
+            .find(|candidate| candidate.is_file())
+    {
+        return Ok(found.to_string_lossy().into_owned());
+    }
+    Err(anyhow::anyhow!(
+        "{name} is unavailable; install libcap tools"
+    ))
 }
 
 /// Capabilities required by this generated document; remote server ports do
@@ -67,8 +84,43 @@ pub fn has_capabilities(binary: &Path, capabilities: &str) -> Result<bool> {
     if capabilities.is_empty() {
         return Ok(true);
     }
+    if cfg!(target_os = "linux")
+        && (crate::resolver_authorization::root()
+            || process_effective_capabilities_include(capabilities))
+    {
+        return Ok(true);
+    }
     let granted = file_capabilities(binary)?;
     Ok(capabilities_include(&granted, capabilities))
+}
+
+fn process_effective_capabilities_include(capabilities: &str) -> bool {
+    let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
+        return false;
+    };
+    let Some(hex) = status
+        .lines()
+        .find_map(|line| line.strip_prefix("CapEff:"))
+        .map(str::trim)
+    else {
+        return false;
+    };
+    cap_eff_includes(hex, capabilities)
+}
+
+fn cap_eff_includes(hex: &str, capabilities: &str) -> bool {
+    let Ok(mask) = u64::from_str_radix(hex.trim(), 16) else {
+        return false;
+    };
+    capabilities.split(',').all(|cap| {
+        let bit = match cap.trim() {
+            "cap_net_bind_service" => 10,
+            "cap_net_admin" => 12,
+            "cap_net_raw" => 13,
+            _ => return false,
+        };
+        (mask & (1u64 << bit)) != 0
+    })
 }
 
 fn capabilities_include(granted: &str, capabilities: &str) -> bool {
@@ -152,9 +204,14 @@ pub fn authorize_capabilities(binary: &Path, capabilities: &str) -> Result<()> {
         .to_string();
     let desktop =
         std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
-    let pkexec = ["/usr/bin/pkexec", "/bin/pkexec"]
-        .into_iter()
-        .find(|path| Path::new(path).is_file());
+    let pkexec = [
+        "/usr/bin/pkexec",
+        "/bin/pkexec",
+        "/usr/sbin/pkexec",
+        "/sbin/pkexec",
+    ]
+    .into_iter()
+    .find(|path| Path::new(path).is_file());
     let root = std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|status| {
@@ -327,5 +384,18 @@ mod tests {
             Config::from_yaml("dns: {enable: false, listen: ':53'}\ntun: {enable: true}\n")
                 .unwrap();
         assert_eq!(required_capabilities(&config), "cap_net_admin,cap_net_raw");
+    }
+
+    #[test]
+    fn cap_eff_hex_checks_required_network_bits() {
+        // bit 10 = cap_net_bind_service, bit 12 = cap_net_admin, bit 13 = cap_net_raw
+        let tun_mask = format!("{:016x}", (1u64 << 12) | (1u64 << 13));
+        assert!(cap_eff_includes(&tun_mask, "cap_net_admin,cap_net_raw"));
+        assert!(!cap_eff_includes(&tun_mask, "cap_net_bind_service"));
+
+        let bind_mask = format!("{:016x}", 1u64 << 10);
+        assert!(cap_eff_includes(&bind_mask, "cap_net_bind_service"));
+        assert!(!cap_eff_includes(&bind_mask, "cap_net_admin"));
+        assert!(!cap_eff_includes("not-hex", "cap_net_admin"));
     }
 }

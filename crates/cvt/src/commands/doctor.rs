@@ -47,6 +47,7 @@ pub const CHECKS: &[&str] = &[
     "controller",
     "controller-exposure",
     "subscription",
+    "tun-readiness",
 ];
 
 /// Which documented exit code a failed check implies.
@@ -353,6 +354,7 @@ pub async fn diagnose(paths: &AppPaths, out: Output) -> DoctorReport {
     checks.push(check_controller(&ctx, endpoint.as_ref()).await);
     checks.push(check_exposure(endpoint.as_ref()));
     checks.push(check_subscription(store.as_ref()));
+    checks.push(check_tun_readiness(binary.as_deref(), outcome.as_ref()));
 
     DoctorReport::new(paths, checks, None)
 }
@@ -872,6 +874,67 @@ fn check_subscription(store: Option<&ProfileStore>) -> Check {
     )
     .with_hint("refresh them with `clash-verge-tui profiles update --all-due`")
     .with_data(data)
+}
+
+/// 13. TUN device, FakeIP DNS and capability readiness when TUN is enabled.
+fn check_tun_readiness(
+    binary: Option<&Path>,
+    outcome: Result<&cvt_core::enhance::pipeline::Outcome, &cvt_core::Error>,
+) -> Check {
+    const ID: &str = "tun-readiness";
+    const TITLE: &str = "TUN readiness";
+    let Ok(outcome) = outcome else {
+        return Check::pass(ID, TITLE, Kind::General, "not applicable (no config)");
+    };
+    if !outcome.config.tun_enabled() {
+        return Check::pass(ID, TITLE, Kind::General, "TUN is disabled");
+    }
+    let mut notes = Vec::new();
+    let mut warnings = Vec::new();
+    if cfg!(target_os = "linux") {
+        if Path::new("/dev/net/tun").exists() {
+            notes.push("/dev/net/tun present".to_owned());
+        } else {
+            warnings.push("/dev/net/tun is missing".to_owned());
+        }
+        if let Some(bin) = binary {
+            let caps = crate::tun::required_capabilities(&outcome.config);
+            match crate::tun::has_capabilities(bin, &caps) {
+                Ok(true) => notes.push("capabilities ready".to_owned()),
+                Ok(false) => warnings.push(format!("missing capabilities ({caps})")),
+                Err(error) => warnings.push(format!("capability check failed: {error}")),
+            }
+        }
+        if cvt_core::mihomo::resolver::available() {
+            if cvt_core::mihomo::resolver::authorized() {
+                notes.push("systemd-resolved authorized".to_owned());
+            } else {
+                warnings.push("systemd-resolved DNS delegation not yet authorized".to_owned());
+            }
+        }
+    } else {
+        notes.push("non-Linux platform (ensure elevated privileges for TUN)".to_owned());
+    }
+    if outcome
+        .config
+        .dns()
+        .and_then(|dns| dns.get("enable"))
+        .and_then(Value::as_bool)
+        != Some(true)
+    {
+        warnings.push("dns.enable is not true".to_owned());
+    }
+    if warnings.is_empty() {
+        Check::pass(ID, TITLE, Kind::General, notes.join(", "))
+    } else {
+        let detail = if notes.is_empty() {
+            warnings.join("; ")
+        } else {
+            format!("{}; {}", notes.join(", "), warnings.join("; "))
+        };
+        Check::warn(ID, TITLE, Kind::General, detail)
+            .with_hint("start TUN from the TUI to grant required capabilities and DNS delegation")
+    }
 }
 
 /// The `X.Y.Z` triple in a `mihomo -v` line.

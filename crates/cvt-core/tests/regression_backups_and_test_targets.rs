@@ -1431,11 +1431,15 @@ async fn the_default_reload_mode_hot_reloads_instead_of_restarting() {
         return;
     }
     let (_dir, paths) = home_with_index(&index_with(""), &[("L1.yaml", &live_document(0))]);
-    std::fs::write(paths.settings_file(), format!("core:\n  binary: {CORE}\n")).unwrap();
 
     let mut service = None;
     for _ in 0..3 {
         let port = free_port();
+        std::fs::write(
+            paths.settings_file(),
+            format!("core:\n  binary: {CORE}\n  external_controller: 127.0.0.1:{port}\n"),
+        )
+        .unwrap();
         std::fs::write(paths.profiles_dir().join("L1.yaml"), live_document(port)).unwrap();
         let candidate = Service::open(paths.clone()).unwrap();
         if candidate.apply(false, ReloadMode::Restart).await.is_ok() {
@@ -1531,7 +1535,6 @@ fn defect_12_apply_reports_success_before_its_groups_are_readable() {
     let runtime = tokio::runtime::Runtime::new();
     drop(runtime);
     let (_dir, paths) = home_with_index(&index_with(""), &[("L1.yaml", &live_document(0))]);
-    std::fs::write(paths.settings_file(), format!("core:\n  binary: {CORE}\n")).unwrap();
 
     // The port is probed, released and then taken by the core; another real
     // core can take it inside that window. That is a race in this harness and
@@ -1546,6 +1549,11 @@ fn defect_12_apply_reports_success_before_its_groups_are_readable() {
     ] {
         for _ in 0..2 {
             let port = free_port();
+            std::fs::write(
+                paths.settings_file(),
+                format!("core:\n  binary: {CORE}\n  external_controller: 127.0.0.1:{port}\n"),
+            )
+            .unwrap();
             std::fs::write(paths.profiles_dir().join("L1.yaml"), live_document(port)).unwrap();
             // A cold start is what the first `apply` after `core stop` is.
             let _ = run_cli(&bin, paths.home(), &["core", "stop"]);

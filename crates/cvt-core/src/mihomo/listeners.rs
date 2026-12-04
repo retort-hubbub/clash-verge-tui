@@ -1,5 +1,7 @@
 //! Read-only listener ownership inspection and local DNS conflict alternatives.
-use std::net::{IpAddr, SocketAddr, TcpListener, UdpSocket};
+#[cfg(target_os = "linux")]
+use std::net::IpAddr;
+use std::net::{SocketAddr, TcpListener, UdpSocket};
 
 use crate::model::config::Config;
 

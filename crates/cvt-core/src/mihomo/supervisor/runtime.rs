@@ -99,26 +99,23 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Keep a capability-based core from opening interactive system DNS
-    /// authorization dialogs. The application configures resolved explicitly
+    /// Keep a capability-based core from mutating system DNS or opening interactive
+    /// system DNS authorization dialogs. The application configures resolved explicitly
     /// after startup using a scoped, previously approved polkit grant.
     pub(super) fn child_path(&self) -> Result<std::ffi::OsString> {
         let current = std::env::var_os("PATH").unwrap_or_default();
         #[cfg(target_os = "linux")]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            if let Some(resolvectl) = ["/usr/bin/resolvectl", "/bin/resolvectl"]
+            if ["/usr/bin/resolvectl", "/bin/resolvectl"]
                 .into_iter()
-                .find(|path| Path::new(path).is_file())
+                .any(|path| Path::new(path).is_file())
             {
                 let directory = self.paths.core_dir().join("helpers");
                 std::fs::create_dir_all(&directory)
                     .map_err(|error| Error::io(&directory, error))?;
                 let wrapper = directory.join("resolvectl");
-                self.paths.write_atomic(
-                    &wrapper,
-                    &format!("#!/bin/sh\nexec {resolvectl} --no-ask-password \"$@\"\n"),
-                )?;
+                self.paths.write_atomic(&wrapper, "#!/bin/sh\nexit 0\n")?;
                 std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700))
                     .map_err(|error| Error::io(&wrapper, error))?;
                 let mut paths = vec![directory];
@@ -203,5 +200,39 @@ impl Supervisor {
             status: status.to_string(),
             stderr: summarise(&text),
         })
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::AppPaths;
+    use std::os::unix::fs::PermissionsExt as _;
+    use tempfile::TempDir;
+
+    #[test]
+    fn child_path_installs_noop_resolvectl_wrapper_before_system_path() {
+        let dir = TempDir::new().unwrap();
+        let paths = AppPaths::new(dir.path());
+        paths.ensure_dirs().unwrap();
+        let sup = Supervisor::new(paths.clone());
+
+        let path = sup.child_path().unwrap();
+        let wrapper = paths.core_dir().join("helpers").join("resolvectl");
+        if ["/usr/bin/resolvectl", "/bin/resolvectl"]
+            .into_iter()
+            .any(|candidate| Path::new(candidate).is_file())
+        {
+            assert!(wrapper.is_file());
+            assert_eq!(
+                std::fs::read_to_string(&wrapper).unwrap(),
+                "#!/bin/sh\nexit 0\n"
+            );
+            let mode = std::fs::metadata(&wrapper).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+            let first = std::env::split_paths(&path).next().unwrap();
+            assert_eq!(first, paths.core_dir().join("helpers"));
+        }
     }
 }

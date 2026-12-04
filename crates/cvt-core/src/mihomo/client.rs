@@ -954,17 +954,11 @@ fn build_http(endpoint: &Endpoint, timeout: Duration) -> Result<reqwest::Client>
             }
         }
         crate::mihomo::endpoint::Transport::Pipe(name) => {
-            #[cfg(target_os = "windows")]
-            {
-                builder = builder.unix_socket(name.clone());
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                let _ = name;
-                return Err(Error::Unsupported(
-                    "named pipe controllers are only supported on Windows".to_owned(),
-                ));
-            }
+            let _ = name;
+            return Err(Error::Unsupported(
+                "named pipe controllers are not supported yet; use a TCP controller address"
+                    .to_owned(),
+            ));
         }
     }
 

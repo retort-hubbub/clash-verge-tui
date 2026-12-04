@@ -1,7 +1,12 @@
 //! One explicit authentication grants capabilities and narrow resolved access.
-use anyhow::{Context as _, Result, bail};
+#[cfg(target_os = "linux")]
+use anyhow::Context as _;
+use anyhow::{Result, bail};
+#[cfg(target_os = "linux")]
 use cvt_core::mihomo::resolver;
+#[cfg(target_os = "linux")]
 use std::path::Path;
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 /// Privileged entry point. It is dispatched before opening any application home.
@@ -48,14 +53,15 @@ pub fn internal(args: &[std::ffi::OsString]) -> Result<()> {
             .strip_prefix(binary.to_string_lossy().as_ref())
             .unwrap_or("")
             .trim();
-        let grant = format!("{existing} {caps}+ep");
+        let grant = merge_capability_spec(existing, caps);
         resolver::command(
-            Command::new(tool("setcap")?).arg(grant.trim()).arg(&binary),
+            Command::new(tool("setcap")?).arg(&grant).arg(&binary),
             std::time::Duration::from_secs(5),
         )?;
         if caps.split(',').any(|cap| cap == "cap_net_admin") && resolver::available() {
+            let getent = tool("getent")?;
             let passwd = resolver::command(
-                Command::new("/usr/bin/getent").args(["passwd", &uid.to_string()]),
+                Command::new(getent).args(["passwd", &uid.to_string()]),
                 std::time::Duration::from_secs(5),
             )?;
             let user = passwd
@@ -80,11 +86,28 @@ pub fn internal(args: &[std::ffi::OsString]) -> Result<()> {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn merge_capability_spec(existing: &str, requested: &str) -> String {
+    let mut parts: Vec<&str> = existing
+        .split_whitespace()
+        .filter(|token| *token != "=")
+        .collect();
+    let addition = format!("{requested}+ep");
+    parts.push(&addition);
+    parts.join(" ")
+}
+
+#[cfg(target_os = "linux")]
 fn tool(name: &str) -> Result<String> {
-    [format!("/usr/bin/{name}"), format!("/usr/sbin/{name}")]
-        .into_iter()
-        .find(|p| Path::new(p).is_file())
-        .context("libcap tools are unavailable")
+    [
+        format!("/usr/bin/{name}"),
+        format!("/usr/sbin/{name}"),
+        format!("/bin/{name}"),
+        format!("/sbin/{name}"),
+    ]
+    .into_iter()
+    .find(|p| Path::new(p).is_file())
+    .with_context(|| format!("{name} tool is unavailable"))
 }
 
 /// The kernel effective UID, independent of login environment variables.
@@ -102,4 +125,25 @@ pub fn uid() -> Option<u32> {
         .nth(2)?
         .parse()
         .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_capability_spec;
+
+    #[test]
+    fn merges_legacy_and_modern_getcap_clauses_cleanly() {
+        assert_eq!(
+            merge_capability_spec("", "cap_net_admin,cap_net_raw"),
+            "cap_net_admin,cap_net_raw+ep"
+        );
+        assert_eq!(
+            merge_capability_spec("cap_net_bind_service=ep", "cap_net_admin,cap_net_raw"),
+            "cap_net_bind_service=ep cap_net_admin,cap_net_raw+ep"
+        );
+        assert_eq!(
+            merge_capability_spec("= cap_net_bind_service+ep", "cap_net_admin"),
+            "cap_net_bind_service+ep cap_net_admin+ep"
+        );
+    }
 }

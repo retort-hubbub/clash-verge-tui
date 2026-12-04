@@ -61,11 +61,6 @@ impl Executor {
             }
             if let Effect::SaveSettings { settings } = effect {
                 settings.validate()?;
-                if !cfg!(target_os = "linux") && settings.core.tun_enabled == Some(true) {
-                    return Err(Error::Unsupported(
-                        "TUN authorization is only supported on Linux".to_owned(),
-                    ));
-                }
                 service.set_settings(settings.clone());
             }
             // Do not require capabilities merely to save unrelated preferences.

@@ -108,7 +108,9 @@ impl Supervisor {
             resolver::resolvectl(&["domain", &link, "~."])?;
             resolver::resolvectl(&["default-route", &link, "yes"])?;
             // Old poisoned answers must not outlive the DNS routing change.
-            resolver::resolvectl(&["flush-caches"])?;
+            if let Err(error) = resolver::resolvectl(&["flush-caches"]) {
+                tracing::warn!(error = %error, "resolvectl flush-caches failed after configuring link DNS");
+            }
             verify_dns(&link, &target)
         })();
         if let Err(error) = result {
@@ -137,7 +139,9 @@ impl Supervisor {
         if interface_index() == Some(lease.index) {
             // No raw network-device name from a subscription reaches this command.
             resolver::resolvectl(&["revert", &lease.index.to_string()])?;
-            resolver::resolvectl(&["flush-caches"])?;
+            if let Err(error) = resolver::resolvectl(&["flush-caches"]) {
+                tracing::warn!(error = %error, "resolvectl flush-caches failed while reverting link DNS");
+            }
         }
         self.remove_dns_lease()
     }

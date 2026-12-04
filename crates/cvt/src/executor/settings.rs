@@ -21,6 +21,7 @@ impl Executor {
         let service = Arc::clone(&self.service);
         let sink = sink.clone();
         let executor = self.clone();
+        let requested_level = settings.ui.log_level;
         tokio::spawn(async move {
             let prepared = tokio::task::spawn_blocking(move || {
                 let mut service = service
@@ -40,6 +41,13 @@ impl Executor {
                     return;
                 }
             };
+            *executor
+                .stream_log_level
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(requested_level);
+            executor
+                .stream_epoch
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Self::emit(&sink, Event::Done(Done::SettingsSaved));
             if change.tun_changed {
                 let event = match change.apply_tun().await {

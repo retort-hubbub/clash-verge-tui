@@ -592,20 +592,15 @@ async fn pump_http(
     if let Transport::Unix(path) = &endpoint.transport {
         builder = builder.unix_socket(path.clone());
     }
-    #[cfg(target_os = "windows")]
-    if let Transport::Pipe(name) = &endpoint.transport {
-        builder = builder.unix_socket(name.clone());
-    }
     #[cfg(not(unix))]
     if matches!(endpoint.transport, Transport::Unix(_)) {
         return Err(ConnectError::Transport(
             "unix sockets are only supported on unix".to_owned(),
         ));
     }
-    #[cfg(not(target_os = "windows"))]
     if matches!(endpoint.transport, Transport::Pipe(_)) {
         return Err(ConnectError::Transport(
-            "named pipes are only supported on Windows".to_owned(),
+            "named pipe HTTP streams are not supported yet".to_owned(),
         ));
     }
 

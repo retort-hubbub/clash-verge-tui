@@ -19,9 +19,14 @@ impl Executor {
         if self.starting.load(Ordering::SeqCst) {
             return;
         }
-        let (level, endpoint) = self.with_service(|service| {
+        let (level, selection, endpoint) = self.with_service(|service| {
+            let level = *self
+                .stream_log_level
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             (
-                service.settings().ui.log_level,
+                level.unwrap_or_else(|| service.settings().ui.log_level),
+                Selection::from(service.settings().stream),
                 service
                     .core_status()
                     .is_running()
@@ -41,15 +46,11 @@ impl Executor {
 
         let sink = sink.clone();
         let streaming = Arc::clone(&self.streaming);
+        let stream_epoch = Arc::clone(&self.stream_epoch);
+        let epoch = stream_epoch.load(Ordering::SeqCst);
         let service = Arc::clone(&self.service);
         tokio::spawn(async move {
-            let options = Options::new(Selection {
-                traffic: true,
-                memory: true,
-                logs: true,
-                connections: true,
-            })
-            .with_log_level(level);
+            let options = Options::new(selection).with_log_level(level);
 
             let mut stream = match Stream::spawn(endpoint.clone(), options) {
                 Ok(stream) => stream,
@@ -63,6 +64,9 @@ impl Executor {
             loop {
                 let event = tokio::select! {
                     _ = ownership.tick() => {
+                        if stream_epoch.load(Ordering::SeqCst) != epoch {
+                            break;
+                        }
                         let active = match service.try_lock() {
                             Ok(guard) => {
                                 guard.supervisor().controller_endpoint().as_ref() == Some(&endpoint)
@@ -101,9 +105,9 @@ impl Executor {
                     }
                     StreamEvent::Opened { .. } | StreamEvent::Closed { .. } => continue,
                 };
-                // A closed sink means the interface is gone, and so is the
-                // reason to keep this connection open.
-                if !sink.send(event) {
+                // A closed sink means the interface is gone; transient backpressure
+                // drops individual frames instead of tearing down the WebSocket.
+                if !sink.send(event) && sink.is_closed() {
                     break;
                 }
             }

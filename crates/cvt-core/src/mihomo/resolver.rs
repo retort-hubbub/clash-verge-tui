@@ -100,13 +100,30 @@ impl Target {
     }
 }
 
+fn system_tool(name: &str) -> Option<String> {
+    [
+        format!("/usr/bin/{name}"),
+        format!("/usr/sbin/{name}"),
+        format!("/bin/{name}"),
+        format!("/sbin/{name}"),
+    ]
+    .into_iter()
+    .find(|path| Path::new(path).is_file())
+}
+
 /// Whether systemd-resolved is active; never starts or enables a service.
 #[must_use]
 pub fn available() -> bool {
+    let Some(resolvectl_bin) = system_tool("resolvectl") else {
+        return false;
+    };
+    let Some(systemctl_bin) = system_tool("systemctl") else {
+        return false;
+    };
+    let _ = resolvectl_bin;
     cfg!(target_os = "linux")
-        && Path::new("/usr/bin/resolvectl").is_file()
         && command(
-            Command::new("/usr/bin/systemctl").args(["is-active", "systemd-resolved.service"]),
+            Command::new(systemctl_bin).args(["is-active", "systemd-resolved.service"]),
             Duration::from_secs(3),
         )
         .is_ok()
@@ -115,20 +132,24 @@ pub fn available() -> bool {
 /// Check authorization without an agent or password prompt.
 #[must_use]
 pub fn authorized() -> bool {
-    !available()
-        || !Path::new("/usr/bin/pkcheck").is_file()
-        || ACTIONS.iter().all(|action| {
-            command(
-                Command::new("/usr/bin/pkcheck").args([
-                    "--action-id",
-                    action,
-                    "--process",
-                    &std::process::id().to_string(),
-                ]),
-                Duration::from_secs(3),
-            )
-            .is_ok()
-        })
+    if !available() {
+        return true;
+    }
+    let Some(pkcheck_bin) = system_tool("pkcheck") else {
+        return true;
+    };
+    ACTIONS.iter().all(|action| {
+        command(
+            Command::new(&pkcheck_bin).args([
+                "--action-id",
+                action,
+                "--process",
+                &std::process::id().to_string(),
+            ]),
+            Duration::from_secs(3),
+        )
+        .is_ok()
+    })
 }
 
 /// Root-installed policy scoped to the approved user and DNS routing actions.
@@ -200,10 +221,10 @@ pub fn command(command: &mut Command, timeout: Duration) -> Result<String> {
 }
 
 pub(super) fn resolvectl(args: &[&str]) -> Result<String> {
+    let bin = system_tool("resolvectl")
+        .ok_or_else(|| Error::invalid("system DNS", "resolvectl binary not found"))?;
     command(
-        Command::new("/usr/bin/resolvectl")
-            .arg("--no-ask-password")
-            .args(args),
+        Command::new(bin).arg("--no-ask-password").args(args),
         Duration::from_secs(5),
     )
 }

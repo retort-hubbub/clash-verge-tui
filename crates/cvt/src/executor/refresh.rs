@@ -39,8 +39,24 @@ impl Executor {
         match screen {
             Screen::Home => {
                 self.start_streaming(sink);
-                let status = self.with_service(|service| service.core_status());
+                let (status, managed) = self.with_service(|service| {
+                    let managed = service
+                        .core_binary()
+                        .and_then(|path| std::fs::canonicalize(path).ok())
+                        .zip(
+                            std::fs::canonicalize(
+                                service
+                                    .paths()
+                                    .core_dir()
+                                    .join(cvt_core::mihomo::download::core_executable_name()),
+                            )
+                            .ok(),
+                        )
+                        .is_some_and(|(actual, managed)| actual == managed);
+                    (service.core_status(), managed)
+                });
                 Self::emit(sink, Event::Data(Data::Core(status)));
+                Self::emit(sink, Event::Data(Data::CoreManaged(managed)));
                 if self.has_controller_endpoint(sink) {
                     if let Some(address) = self.with_service(|service| service.proxy_addr()) {
                         let should_fetch = {

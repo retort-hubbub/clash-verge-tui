@@ -58,7 +58,10 @@ impl Service {
         let binary = self.core_binary().ok_or_else(|| Error::CoreUnavailable {
             reason: format!(
                 "no mihomo binary found; put one at {} or set {}",
-                self.paths.core_dir().join("mihomo").display(),
+                self.paths
+                    .core_dir()
+                    .join(crate::mihomo::download::core_executable_name())
+                    .display(),
                 crate::mihomo::supervisor::CORE_ENV
             ),
         })?;

@@ -572,25 +572,77 @@ impl Pipeline {
             }
         }
 
-        #[cfg(target_os = "linux")]
-        if self.application_control_plane
-            && config
-                .get("tun")
-                .and_then(|tun| tun.get("enable"))
-                .and_then(Value::as_bool)
-                == Some(true)
-        {
-            // The reserved interface permits a narrow persistent DNS policy;
-            // subscriptions cannot select a physical link as its target.
-            config["tun"]["device"] = Value::String(crate::mihomo::resolver::DEVICE.to_owned());
+        let tun_active = config
+            .get("tun")
+            .and_then(|tun| tun.get("enable"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        let ensure_tun_dns = self.tun_enabled == Some(true)
+            || (cfg!(target_os = "linux") && self.application_control_plane);
+
+        if tun_active && ensure_tun_dns {
+            #[cfg(target_os = "linux")]
+            if self.application_control_plane {
+                // The reserved interface permits a narrow persistent DNS policy;
+                // subscriptions cannot select a physical link as its target.
+                config["tun"]["device"] = Value::String(crate::mihomo::resolver::DEVICE.to_owned());
+            }
+            let ipv6_enabled = config.get("ipv6").and_then(Value::as_bool) == Some(true);
             let object = config.as_object_mut().expect("configuration mapping");
-            let dns = object
+            let dns_value = object
                 .entry("dns")
-                .or_insert_with(|| serde_json::json!({"enable": true}));
-            if let Some(dns) = dns.as_object_mut() {
-                dns.entry("enable").or_insert(Value::Bool(true));
-                dns.entry("listen")
-                    .or_insert_with(|| Value::String("127.0.0.1:1053".to_owned()));
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            if !dns_value.is_object() {
+                *dns_value = Value::Object(serde_json::Map::new());
+            }
+            if let Some(dns) = dns_value.as_object_mut() {
+                if self.tun_enabled == Some(true) {
+                    // Explicit TUN enablement must activate DNS even if the base
+                    // profile left `dns.enable: false`.
+                    dns.insert("enable".to_owned(), Value::Bool(true));
+                } else {
+                    dns.entry("enable").or_insert(Value::Bool(true));
+                }
+                #[cfg(target_os = "linux")]
+                if self.application_control_plane {
+                    dns.entry("listen")
+                        .or_insert_with(|| Value::String("127.0.0.1:1053".to_owned()));
+                }
+                let missing_nameservers = dns
+                    .get("nameserver")
+                    .and_then(Value::as_array)
+                    .is_none_or(Vec::is_empty)
+                    && !dns.contains_key("nameserver-policy");
+                if missing_nameservers {
+                    dns.entry("default-nameserver")
+                        .or_insert_with(|| serde_json::json!(["223.5.5.5", "1.1.1.1"]));
+                    dns.insert(
+                        "nameserver".to_owned(),
+                        serde_json::json!(["223.5.5.5", "119.29.29.29", "1.1.1.1"]),
+                    );
+                }
+                dns.entry("enhanced-mode")
+                    .or_insert_with(|| Value::String("fake-ip".to_owned()));
+                if dns.get("enhanced-mode").and_then(Value::as_str) == Some("fake-ip") {
+                    dns.entry("fake-ip-range")
+                        .or_insert_with(|| Value::String("198.18.0.1/16".to_owned()));
+                    dns.entry("fake-ip-filter").or_insert_with(|| {
+                        serde_json::json!([
+                            "*.lan",
+                            "*.local",
+                            "localhost.ptlogin2.qq.com",
+                            "time.*.com",
+                            "ntp.*.com",
+                            "+.pool.ntp.org"
+                        ])
+                    });
+                    if ipv6_enabled && !dns.contains_key("fake-ip-range6") {
+                        dns.insert(
+                            "fake-ip-range6".to_owned(),
+                            Value::String("2001:2::/64".to_owned()),
+                        );
+                    }
+                }
             }
         }
 
@@ -1376,5 +1428,40 @@ rules:
         f.pipeline.commit(&f.generate(), false).unwrap();
         let second = f.generate();
         assert!(second.diff.is_empty(), "{}", second.diff);
+    }
+
+    #[test]
+    fn enabling_tun_populates_dns_and_fakeip_defaults_when_missing() {
+        let mut f = fixture();
+        f.base();
+        f.pipeline = f.pipeline.with_tun_enabled(Some(true));
+        let outcome = f.generate();
+        assert!(outcome.is_applicable(), "{}", outcome.report.render());
+        let dns = outcome.config.dns().unwrap();
+        assert_eq!(dns["enable"], true);
+        assert_eq!(dns["enhanced-mode"], "fake-ip");
+        assert_eq!(dns["fake-ip-range"], "198.18.0.1/16");
+        assert!(
+            dns["nameserver"]
+                .as_array()
+                .is_some_and(|list| !list.is_empty())
+        );
+    }
+
+    #[test]
+    fn enabling_tun_overrides_disabled_dns_and_sets_safe_ipv6_fakeip_range() {
+        let mut f = fixture();
+        let uid = f.add(
+            PrfItem::local("L1", "base"),
+            &format!("{BASE}ipv6: true\ndns:\n  enable: false\n"),
+        );
+        f.store.set_current(&uid).unwrap();
+        f.pipeline = f.pipeline.with_tun_enabled(Some(true));
+        let outcome = f.generate();
+        assert!(outcome.is_applicable(), "{}", outcome.report.render());
+        let dns = outcome.config.dns().unwrap();
+        assert_eq!(dns["enable"], true);
+        assert_eq!(dns["enhanced-mode"], "fake-ip");
+        assert_eq!(dns["fake-ip-range6"], "2001:2::/64");
     }
 }

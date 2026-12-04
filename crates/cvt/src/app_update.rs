@@ -99,7 +99,8 @@ fn version(tag: &str) -> Result<Version> {
 }
 
 fn asset_name(tag: &str) -> String {
-    format!("clash-verge-tui-{tag}-{}.tar.gz", env!("CVT_BUILD_TARGET"))
+    let ext = if cfg!(windows) { "zip" } else { "tar.gz" };
+    format!("clash-verge-tui-{tag}-{}.{ext}", env!("CVT_BUILD_TARGET"))
 }
 
 fn asset(release: &Release) -> Result<&Asset> {
@@ -174,6 +175,47 @@ async fn bounded_body(response: reqwest::Response, limit: usize) -> Result<Vec<u
 }
 
 fn extract(bytes: &[u8]) -> Result<Vec<u8>> {
+    let exe_name = if cfg!(windows) {
+        "clash-verge-tui.exe"
+    } else {
+        "clash-verge-tui"
+    };
+    if cfg!(windows) || bytes.starts_with(b"PK\x03\x04") {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+        if zip.len() > 128 {
+            bail!("release archive exceeds its unpacking limit");
+        }
+        let mut binary = None;
+        let mut total = 0u64;
+        for index in 0..zip.len() {
+            let mut entry = zip.by_index(index)?;
+            total = total.saturating_add(entry.size());
+            if total > MAX_BINARY * 2 {
+                bail!("release archive exceeds its unpacking limit");
+            }
+            if entry
+                .enclosed_name()
+                .and_then(|path| path.file_name().map(std::ffi::OsStr::to_os_string))
+                .is_some_and(|name| name == exe_name)
+            {
+                if !entry.is_file()
+                    || entry.size() == 0
+                    || entry.size() > MAX_BINARY
+                    || binary.is_some()
+                {
+                    bail!("release archive has an invalid application executable");
+                }
+                let mut out = Vec::new();
+                (&mut entry).take(MAX_BINARY + 1).read_to_end(&mut out)?;
+                if out.len() as u64 > MAX_BINARY {
+                    bail!("release archive has an invalid application executable");
+                }
+                binary = Some(out);
+            }
+        }
+        return binary
+            .ok_or_else(|| anyhow::anyhow!("release archive has no application executable"));
+    }
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
     let mut binary = None;
     let mut total = 0u64;
@@ -186,7 +228,7 @@ fn extract(bytes: &[u8]) -> Result<Vec<u8>> {
         if entry
             .path()?
             .file_name()
-            .is_some_and(|name| name == "clash-verge-tui")
+            .is_some_and(|name| name == exe_name)
         {
             if !entry.header().entry_type().is_file()
                 || entry.size() == 0
@@ -213,14 +255,12 @@ impl Drop for Staging {
 /// Validate the pinned release, extract only its executable, and replace by rename.
 /// The old inode stays available to the current process and in a sibling backup.
 pub async fn install(tag: &str, proxy: Option<String>) -> Result<PathBuf> {
-    if !cfg!(target_os = "linux") {
-        bail!("automatic application updates currently support Linux release binaries only");
-    }
     let wanted = version(tag)?;
     if !wanted.pre.is_empty() || wanted <= version(env!("CARGO_PKG_VERSION"))? {
         bail!("refusing an application downgrade or prerelease");
     }
     let destination = std::fs::canonicalize(std::env::current_exe()?)?;
+    #[cfg_attr(not(unix), allow(unused_variables))]
     let metadata = std::fs::metadata(&destination)?;
     #[cfg(unix)]
     {
@@ -309,13 +349,25 @@ pub async fn install(tag: &str, proxy: Option<String>) -> Result<PathBuf> {
         }
     }
     let backup = parent.join(format!("{name}.previous"));
-    std::fs::hard_link(&destination, &backup).context("preserving the previous executable")?;
-    if let Err(error) = std::fs::rename(&staged.0, &destination) {
-        let _ = std::fs::remove_file(&backup);
-        return Err(error).context("replacing the application executable");
+    #[cfg(unix)]
+    {
+        std::fs::hard_link(&destination, &backup).context("preserving the previous executable")?;
+        if let Err(error) = std::fs::rename(&staged.0, &destination) {
+            let _ = std::fs::remove_file(&backup);
+            return Err(error).context("replacing the application executable");
+        }
+        if let Err(error) = std::fs::File::open(parent).and_then(|directory| directory.sync_all()) {
+            tracing::warn!(%error, "application replaced but directory sync failed");
+        }
     }
-    if let Err(error) = std::fs::File::open(parent).and_then(|directory| directory.sync_all()) {
-        tracing::warn!(%error, "application replaced but directory sync failed");
+    #[cfg(not(unix))]
+    {
+        // Windows cannot overwrite a mapped running `.exe`, but allows renaming it first.
+        std::fs::rename(&destination, &backup).context("preserving the previous executable")?;
+        if let Err(error) = std::fs::rename(&staged.0, &destination) {
+            let _ = std::fs::rename(&backup, &destination);
+            return Err(error).context("replacing the application executable");
+        }
     }
     Ok(backup)
 }

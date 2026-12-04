@@ -25,6 +25,18 @@ use crate::output::Output;
 /// must fail loudly rather than write escape sequences into a pipe and report
 /// success.
 pub async fn run(paths: &AppPaths, out: Output) -> Result<()> {
+    run_with_tty(
+        paths,
+        out,
+        std::io::IsTerminal::is_terminal(&std::io::stdout()),
+    )
+    .await
+}
+
+async fn run_with_tty(paths: &AppPaths, out: Output, is_tty: bool) -> Result<()> {
+    if !is_tty {
+        return Err(cvt_tui::RunError::NotATerminal.into());
+    }
     // Opened once and shared: the executor needs `&mut` for the settings, so
     // the service lives behind a lock inside the executor rather than being
     // cloned.
@@ -32,7 +44,10 @@ pub async fn run(paths: &AppPaths, out: Output) -> Result<()> {
     // The setting *and* the flag: `--no-color` and `NO_COLOR` are decided in
     // `main` and reach every command's output, and the interface is the one
     // place a user cannot pipe somewhere else.
-    let theme = Theme::from_settings(service.settings().ui.color && out.color());
+    let theme = Theme::from_ui(
+        service.settings().ui.color && out.color(),
+        service.settings().ui.theme,
+    );
     let home = paths.home().to_path_buf();
     let app = cvt_tui::App::with_settings(home, theme, service.settings().clone());
     let executor = Executor::new(service).into_executor();
@@ -52,7 +67,7 @@ pub async fn run(paths: &AppPaths, out: Output) -> Result<()> {
 #[cfg(test)]
 pub async fn run_home(home: &std::path::Path) -> Result<()> {
     let paths = AppPaths::new(home);
-    run(&paths, Output::new(false, 0, false)).await
+    run_with_tty(&paths, Output::new(false, 0, false), false).await
 }
 
 #[cfg(test)]

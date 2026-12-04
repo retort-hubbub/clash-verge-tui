@@ -261,15 +261,15 @@ pub struct Supervisor {
 /// inside the core's home needs nothing, but saying so anyway is cheaper than
 /// working out whether it does.
 fn safe_path_for(config: &Path) -> std::ffi::OsString {
-    let mut value = config
+    let dir = config
         .parent()
         .map_or_else(|| config.to_path_buf(), std::path::Path::to_path_buf);
+    let mut paths = vec![dir];
     if let Some(existing) = std::env::var_os("SAFE_PATHS") {
         // Whatever the user already had stays; this only adds to it.
-        value.push(":");
-        value.push(existing);
+        paths.extend(std::env::split_paths(&existing));
     }
-    value.into_os_string()
+    std::env::join_paths(paths).unwrap_or_else(|_| config.as_os_str().to_os_string())
 }
 
 impl Supervisor {
@@ -726,7 +726,25 @@ fn process_alive(pid: u32) -> bool {
             Err(e) => e == rustix::io::Errno::PERM,
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if pid == 0 {
+            return false;
+        }
+        let Ok(output) = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            return true;
+        };
+        let text = String::from_utf8_lossy(&output.stdout);
+        let needle = format!(",\"{pid}\",");
+        text.lines().any(|line| line.contains(&needle))
+    }
+    #[cfg(all(not(unix), not(windows)))]
     {
         // No portable check without a handle; the pid file is the authority.
         let _ = pid;
@@ -758,11 +776,40 @@ fn terminate(pid: u32, force: bool) -> Result<()> {
             }),
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if pid == 0 {
+            return Ok(());
+        }
+        let mut cmd = Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string()]);
+        if force {
+            cmd.arg("/F");
+        }
+        let output =
+            cmd.creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| Error::ProcessFailed {
+                    program: format!("taskkill({pid})"),
+                    status: if force { "/F" } else { "term" }.to_owned(),
+                    stderr: e.to_string(),
+                })?;
+        if output.status.success() || !process_alive(pid) {
+            return Ok(());
+        }
+        Err(Error::ProcessFailed {
+            program: format!("taskkill({pid})"),
+            status: output.status.to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        })
+    }
+    #[cfg(all(not(unix), not(windows)))]
     {
         let _ = (pid, force);
         Err(Error::Unsupported(
-            "stopping the core is only implemented on unix".to_owned(),
+            "stopping the core is only implemented on unix and windows".to_owned(),
         ))
     }
 }

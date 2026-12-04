@@ -4,15 +4,23 @@
 //! deliberately per-user; this module never writes a system service or asks
 //! for root privileges.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
-use anyhow::{Context, Result, bail};
+#[cfg(target_os = "linux")]
+use anyhow::Context;
+use anyhow::{Result, bail};
 use cvt_core::settings::LoginAutostart;
 
+#[cfg(target_os = "linux")]
 const UNIT: &str = "clash-verge-tui.service";
+#[cfg(target_os = "linux")]
 const DESKTOP: &str = "clash-verge-tui.desktop";
 
+#[cfg(target_os = "linux")]
 fn config_home() -> Result<PathBuf> {
     if let Some(value) = std::env::var_os("XDG_CONFIG_HOME")
         && !value.is_empty()
@@ -27,6 +35,7 @@ fn config_home() -> Result<PathBuf> {
         .ok_or_else(|| anyhow::anyhow!("this architecture is not supported: no user config home"))
 }
 
+#[cfg(target_os = "linux")]
 fn session_supports(backend: LoginAutostart) -> bool {
     let current = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     current.split(':').any(|part| match backend {
@@ -36,6 +45,7 @@ fn session_supports(backend: LoginAutostart) -> bool {
     })
 }
 
+#[cfg(target_os = "linux")]
 fn systemctl(args: &[&str]) -> Result<()> {
     let output = Command::new("systemctl")
         .arg("--user")
@@ -51,6 +61,7 @@ fn systemctl(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn quote_systemd(path: &Path) -> Result<String> {
     let value = path.to_str().context("startup path is not UTF-8")?;
     if value.contains(['\n', '\r']) {
@@ -65,6 +76,7 @@ fn quote_systemd(path: &Path) -> Result<String> {
     ))
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn quote_desktop(path: &Path) -> Result<String> {
     let value = path.to_str().context("startup path is not UTF-8")?;
     if value.contains(['\n', '\r']) {
@@ -84,6 +96,7 @@ fn quote_desktop(path: &Path) -> Result<String> {
     Ok(format!("\"{escaped}\""))
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn unit_contents(exe: &Path, home: &Path) -> Result<String> {
     let exe = quote_systemd(exe)?;
     let home = quote_systemd(home)?;
@@ -92,6 +105,7 @@ fn unit_contents(exe: &Path, home: &Path) -> Result<String> {
     ))
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn desktop_contents(exe: &Path, home: &Path, backend: LoginAutostart) -> Result<String> {
     let exe = quote_desktop(exe)?;
     let home = quote_desktop(home)?;
@@ -105,6 +119,7 @@ fn desktop_contents(exe: &Path, home: &Path, backend: LoginAutostart) -> Result<
     ))
 }
 
+#[cfg(target_os = "linux")]
 fn write_owned(path: &Path, contents: &str) -> Result<()> {
     let parent = path
         .parent()
@@ -121,46 +136,60 @@ fn write_owned(path: &Path, contents: &str) -> Result<()> {
 /// # Errors
 /// Reports unsupported sessions, inaccessible user manager, or filesystem errors.
 pub fn apply(backend: LoginAutostart, home: &Path, exe: &Path) -> Result<()> {
-    let config = config_home()?;
-    let unit = config.join("systemd/user").join(UNIT);
-    let desktop = config.join("autostart").join(DESKTOP);
-    match backend {
-        LoginAutostart::Systemd => {
-            systemctl(&["show-environment"])
-                .context("this architecture does not support systemd user services")?;
-            write_owned(&unit, &unit_contents(exe, home)?)?;
-            systemctl(&["daemon-reload"])?;
-            systemctl(&["enable", UNIT])?;
-            if desktop.exists() {
-                std::fs::remove_file(&desktop)?;
-            }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (home, exe);
+        if backend == LoginAutostart::Off {
+            return Ok(());
         }
-        LoginAutostart::Kde | LoginAutostart::Gnome => {
-            if !session_supports(backend) {
-                bail!(
-                    "this architecture/session does not support {} autostart",
-                    backend.label()
-                );
-            }
-            if unit.exists() {
-                systemctl(&["disable", UNIT])?;
-                std::fs::remove_file(&unit)?;
-                systemctl(&["daemon-reload"])?;
-            }
-            write_owned(&desktop, &desktop_contents(exe, home, backend)?)?;
-        }
-        LoginAutostart::Off => {
-            if unit.exists() {
-                systemctl(&["disable", UNIT])?;
-                std::fs::remove_file(&unit)?;
-                systemctl(&["daemon-reload"])?;
-            }
-            if desktop.exists() {
-                std::fs::remove_file(&desktop)?;
-            }
-        }
+        bail!(
+            "login autostart ({}) is currently supported on Linux only",
+            backend.label()
+        );
     }
-    Ok(())
+    #[cfg(target_os = "linux")]
+    {
+        let config = config_home()?;
+        let unit = config.join("systemd/user").join(UNIT);
+        let desktop = config.join("autostart").join(DESKTOP);
+        match backend {
+            LoginAutostart::Systemd => {
+                systemctl(&["show-environment"])
+                    .context("this architecture does not support systemd user services")?;
+                write_owned(&unit, &unit_contents(exe, home)?)?;
+                systemctl(&["daemon-reload"])?;
+                systemctl(&["enable", UNIT])?;
+                if desktop.exists() {
+                    std::fs::remove_file(&desktop)?;
+                }
+            }
+            LoginAutostart::Kde | LoginAutostart::Gnome => {
+                if !session_supports(backend) {
+                    bail!(
+                        "this architecture/session does not support {} autostart",
+                        backend.label()
+                    );
+                }
+                if unit.exists() {
+                    systemctl(&["disable", UNIT])?;
+                    std::fs::remove_file(&unit)?;
+                    systemctl(&["daemon-reload"])?;
+                }
+                write_owned(&desktop, &desktop_contents(exe, home, backend)?)?;
+            }
+            LoginAutostart::Off => {
+                if unit.exists() {
+                    systemctl(&["disable", UNIT])?;
+                    std::fs::remove_file(&unit)?;
+                    systemctl(&["daemon-reload"])?;
+                }
+                if desktop.exists() {
+                    std::fs::remove_file(&desktop)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

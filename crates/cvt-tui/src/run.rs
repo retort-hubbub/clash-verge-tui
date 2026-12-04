@@ -114,6 +114,12 @@ impl EventSink {
     pub fn send(&self, event: Event) -> bool {
         self.reports.try_send(event).is_ok()
     }
+
+    /// Whether the UI event loop has closed its receiver.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.reports.is_closed()
+    }
 }
 
 /// The panic hook that was installed before this module replaced it.

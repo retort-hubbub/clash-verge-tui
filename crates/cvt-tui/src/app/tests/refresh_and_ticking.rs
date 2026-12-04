@@ -552,3 +552,60 @@ fn clicking_a_wrapped_log_opens_that_line_in_full() {
         matches!(&a.overlay, Some(Overlay::Preview { lines, .. }) if lines.join(" ").contains("first log line with a long explanation"))
     );
 }
+
+#[test]
+fn prompt_dialog_supports_mouse_cursor_buttons_outside_dismiss_and_paste() {
+    let mut a = app();
+    let _ = a.on_event(Event::Resize(80, 24));
+    goto(&mut a, Screen::Profiles);
+    a.open_prompt(PromptKind::ProfileUrl, "https://example.com/sub".to_owned());
+    let popup = crate::ui::prompt_popup_rect(ratatui::layout::Rect::new(0, 0, 80, 24));
+    // Clicking at column popup.x + 2 + 5 ('e' in "example") moves cursor to 5.
+    let _ = a.on_event(left_click(popup.x + 7, popup.y + 1));
+    assert!(matches!(a.overlay, Some(Overlay::Prompt { cursor: 5, .. })));
+
+    // Pasting inserts text at the moved cursor (index 5).
+    let _ = a.on_event(Event::Paste("XYZ\n".to_owned()));
+    assert!(matches!(
+        &a.overlay,
+        Some(Overlay::Prompt { value, cursor: 8, .. }) if value == "httpsXYZ://example.com/sub"
+    ));
+
+    // Clicking [Copy] copies full prompt value.
+    let copy_col = popup.x + 1 + " [Enter] accept   [Esc] cancel   ".len() as u16 + 1;
+    let copy_effects = a.on_event(left_click(copy_col, popup.y + 2));
+    assert_eq!(
+        copy_effects,
+        vec![Effect::CopyText {
+            text: "httpsXYZ://example.com/sub".to_owned()
+        }]
+    );
+
+    // Clicking [Clear] empties the prompt and resets cursor to 0.
+    let clear_col = copy_col + " [Copy]   ".len() as u16 + 1;
+    let _ = a.on_event(left_click(clear_col, popup.y + 2));
+    assert!(matches!(
+        &a.overlay,
+        Some(Overlay::Prompt { value, cursor: 0, .. }) if value.is_empty()
+    ));
+
+    // Clicking outside the prompt cancels and closes it.
+    let _ = a.on_event(left_click(0, 0));
+    assert!(a.overlay.is_none());
+}
+
+#[test]
+fn dragging_on_home_closes_accidental_inspect_overlay() {
+    let mut a = app();
+    let _ = a.on_event(Event::Resize(80, 24));
+    let _ = a.on_event(left_click(5, 5));
+    assert!(matches!(a.overlay, Some(Overlay::Preview { .. })));
+    let _ = a.on_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Drag(MouseButton::Left),
+        column: 12,
+        row: 5,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert!(a.overlay.is_none(), "drag should cancel accidental inspect");
+    assert!(a.drag_selection.is_some_and(|d| d.is_dragging()));
+}

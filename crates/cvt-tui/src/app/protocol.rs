@@ -776,6 +776,8 @@ pub enum Event {
     Key(KeyEvent),
     /// A mouse button or wheel moved over the interface.
     Mouse(MouseEvent),
+    /// Text pasted from the terminal via bracketed paste.
+    Paste(String),
     /// The frame timer fired.
     Tick,
     /// The terminal changed size.

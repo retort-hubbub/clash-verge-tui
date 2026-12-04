@@ -37,7 +37,7 @@ struct Palette {
 const fn palette_for(preset: ThemePreset) -> Palette {
     match preset {
         ThemePreset::Default => Palette {
-            text: Color::Reset,
+            text: Color::DarkGray,
             dim: Color::DarkGray,
             border: Color::DarkGray,
             border_accent: Color::Cyan,
@@ -56,36 +56,36 @@ const fn palette_for(preset: ThemePreset) -> Palette {
             badge_fg: Color::Black,
         },
         ThemePreset::Ocean => Palette {
-            text: Color::Indexed(252),
-            dim: Color::Indexed(244),
-            border: Color::Rgb(56, 118, 146),
-            border_accent: Color::Rgb(103, 212, 238),
-            emphasis: Color::Rgb(103, 212, 238),
-            ok: Color::Rgb(86, 211, 160),
-            warn: Color::Rgb(245, 194, 86),
-            error: Color::Rgb(240, 108, 128),
-            info: Color::Rgb(106, 176, 243),
-            traffic: Color::Rgb(168, 148, 242),
-            key_hint: Color::Rgb(245, 194, 86),
-            tab_active: Color::Rgb(86, 211, 160),
-            selection_fg: Color::Indexed(255),
-            selection_bg: Color::Indexed(24),
+            text: Color::Rgb(186, 224, 238),
+            dim: Color::Rgb(104, 146, 168),
+            border: Color::Rgb(46, 108, 138),
+            border_accent: Color::Rgb(72, 219, 251),
+            emphasis: Color::Rgb(116, 230, 255),
+            ok: Color::Rgb(85, 230, 178),
+            warn: Color::Rgb(255, 206, 92),
+            error: Color::Rgb(255, 118, 138),
+            info: Color::Rgb(92, 184, 255),
+            traffic: Color::Rgb(166, 152, 255),
+            key_hint: Color::Rgb(72, 219, 251),
+            tab_active: Color::Rgb(85, 230, 178),
+            selection_fg: Color::Rgb(235, 250, 255),
+            selection_bg: Color::Rgb(20, 74, 102),
             match_fg: Color::Black,
-            match_bg: Color::Rgb(245, 194, 86),
+            match_bg: Color::Rgb(255, 206, 92),
             badge_fg: Color::Black,
         },
         ThemePreset::Nord => Palette {
-            text: Color::Rgb(229, 233, 240),
+            text: Color::Rgb(216, 222, 233),
             dim: Color::Rgb(129, 144, 166),
             border: Color::Rgb(76, 86, 106),
             border_accent: Color::Rgb(136, 192, 208),
-            emphasis: Color::Rgb(136, 192, 208),
+            emphasis: Color::Rgb(143, 188, 187),
             ok: Color::Rgb(163, 190, 140),
             warn: Color::Rgb(235, 203, 139),
             error: Color::Rgb(191, 97, 106),
             info: Color::Rgb(129, 161, 193),
             traffic: Color::Rgb(180, 142, 173),
-            key_hint: Color::Rgb(235, 203, 139),
+            key_hint: Color::Rgb(136, 192, 208),
             tab_active: Color::Rgb(163, 190, 140),
             selection_fg: Color::Rgb(236, 239, 244),
             selection_bg: Color::Rgb(67, 76, 94),
@@ -96,9 +96,9 @@ const fn palette_for(preset: ThemePreset) -> Palette {
         ThemePreset::Gruvbox => Palette {
             text: Color::Rgb(235, 219, 178),
             dim: Color::Rgb(168, 153, 132),
-            border: Color::Rgb(102, 92, 84),
-            border_accent: Color::Rgb(131, 165, 152),
-            emphasis: Color::Rgb(131, 165, 152),
+            border: Color::Rgb(124, 111, 100),
+            border_accent: Color::Rgb(254, 128, 25),
+            emphasis: Color::Rgb(254, 128, 25),
             ok: Color::Rgb(184, 187, 38),
             warn: Color::Rgb(250, 189, 47),
             error: Color::Rgb(251, 73, 52),
@@ -116,15 +116,15 @@ const fn palette_for(preset: ThemePreset) -> Palette {
             text: Color::Rgb(205, 214, 244),
             dim: Color::Rgb(147, 153, 178),
             border: Color::Rgb(88, 91, 112),
-            border_accent: Color::Rgb(137, 220, 235),
-            emphasis: Color::Rgb(137, 220, 235),
+            border_accent: Color::Rgb(203, 166, 247),
+            emphasis: Color::Rgb(203, 166, 247),
             ok: Color::Rgb(166, 227, 161),
             warn: Color::Rgb(249, 226, 175),
             error: Color::Rgb(243, 139, 168),
             info: Color::Rgb(137, 180, 250),
-            traffic: Color::Rgb(203, 166, 247),
-            key_hint: Color::Rgb(249, 226, 175),
-            tab_active: Color::Rgb(166, 227, 161),
+            traffic: Color::Rgb(250, 179, 135),
+            key_hint: Color::Rgb(245, 194, 231),
+            tab_active: Color::Rgb(148, 226, 213),
             selection_fg: Color::Rgb(205, 214, 244),
             selection_bg: Color::Rgb(69, 71, 90),
             match_fg: Color::Rgb(30, 30, 46),
@@ -507,13 +507,22 @@ mod tests {
 
     #[test]
     fn all_theme_presets_supply_distinct_palettes_and_obey_monochrome() {
+        assert_eq!(Theme::default().text().fg, Some(Color::DarkGray));
+        assert_eq!(
+            Theme::from_ui(true, ThemePreset::HighContrast).text().fg,
+            Some(Color::White)
+        );
         let mut selection_bgs = Vec::new();
+        let mut text_fgs = Vec::new();
+        let mut emphasis_fgs = Vec::new();
         for name in ThemePreset::ALL {
             let preset = ThemePreset::parse(name).unwrap();
             let colored = Theme::from_ui(true, preset);
             assert!(colored.color);
             assert_ne!(colored.selection().bg, None);
             selection_bgs.push(colored.selection().bg.unwrap());
+            text_fgs.push(colored.text().fg.unwrap());
+            emphasis_fgs.push(colored.emphasis().fg.unwrap());
 
             let mono = Theme::from_ui(false, preset);
             assert_eq!(mono.text().fg, None);
@@ -522,5 +531,9 @@ mod tests {
             assert_eq!(mono.match_highlight().bg, None);
         }
         assert!(selection_bgs.windows(2).all(|w| w[0] != w[1]));
+        let unique_texts: std::collections::HashSet<_> = text_fgs.into_iter().collect();
+        let unique_emphases: std::collections::HashSet<_> = emphasis_fgs.into_iter().collect();
+        assert_eq!(unique_texts.len(), ThemePreset::ALL.len());
+        assert_eq!(unique_emphases.len(), ThemePreset::ALL.len());
     }
 }

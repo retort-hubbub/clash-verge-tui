@@ -937,3 +937,61 @@ fn filtered_empty_connections_and_logs_show_inline_filter_bar_and_clear_hint() {
     assert!(log_view.contains("Esc clear"), "{log_view}");
     assert!(log_view.contains("no matches for filter"), "{log_view}");
 }
+
+#[test]
+fn extract_buffer_text_handles_cjk_reverse_drag_and_multiline() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::text::Line;
+    use ratatui::widgets::Paragraph;
+
+    let mut term = Terminal::new(TestBackend::new(30, 4)).unwrap();
+    term.draw(|f| {
+        f.render_widget(
+            Paragraph::new(vec![
+                Line::from("hello 世界 test   "),
+                Line::from("second line"),
+            ]),
+            f.area(),
+        );
+    })
+    .unwrap();
+    let buf = term.backend().buffer();
+    assert_eq!(
+        crate::ui::extract_buffer_text(buf, (0, 0), (14, 0)),
+        "hello 世界 test"
+    );
+    // Reverse drag (right-to-left) yields identical normalized selection.
+    assert_eq!(crate::ui::extract_buffer_text(buf, (9, 0), (6, 0)), "世界");
+    assert_eq!(
+        crate::ui::extract_buffer_text(buf, (6, 0), (5, 1)),
+        "世界 test\nsecond"
+    );
+}
+
+#[test]
+fn drag_selection_paints_selection_and_respects_monochrome() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::style::Modifier;
+
+    let mut app = ready(Screen::Home);
+    app.drag_selection = Some(crate::app::DragSelection {
+        anchor: (1, 0),
+        focus: (5, 0),
+        active: true,
+        opened_inspect: false,
+    });
+    let mut colored = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    colored.draw(|f| crate::ui::render(f, &app)).unwrap();
+    let expected_bg = app.theme.selection().bg.unwrap();
+    assert_eq!(colored.backend().buffer()[(2, 0)].bg, expected_bg);
+
+    app.theme = Theme::monochrome();
+    let mut mono = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    mono.draw(|f| crate::ui::render(f, &app)).unwrap();
+    let cell = &mono.backend().buffer()[(2, 0)];
+    assert_eq!(cell.fg, ratatui::style::Color::Reset);
+    assert_eq!(cell.bg, ratatui::style::Color::Reset);
+    assert!(cell.modifier.contains(Modifier::REVERSED));
+}

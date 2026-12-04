@@ -8,9 +8,35 @@ use std::sync::Arc;
 
 impl Executor {
     pub(super) fn edit_profile_document(&self, uid: &str, sink: &EventSink) {
-        let result = self.profile_path(uid).and_then(|path| open_editor(&path));
-        if let Err(error) = result {
-            Self::emit(sink, Event::Failed(error.to_string()));
+        self.edit_profile_document_with(uid, sink, open_editor);
+    }
+
+    pub(super) fn edit_profile_document_with(
+        &self,
+        uid: &str,
+        sink: &EventSink,
+        edit: impl FnOnce(&std::path::Path) -> Result<()>,
+    ) {
+        let result = self.profile_path(uid).and_then(|path| {
+            let before = std::fs::read(&path).ok();
+            edit(&path)?;
+            let after = std::fs::read(&path).ok();
+            Ok(before != after)
+        });
+        let changed = match result {
+            Ok(changed) => changed,
+            Err(error) => {
+                Self::emit(sink, Event::Failed(error.to_string()));
+                return;
+            }
+        };
+        if !changed {
+            Self::emit(
+                sink,
+                Event::Data(cvt_tui::Data::Notice(
+                    "profile document unchanged".to_owned(),
+                )),
+            );
             return;
         }
         let active = self.with_service(|service| {
@@ -90,6 +116,15 @@ impl Executor {
     }
 
     pub(super) fn edit_profile_override(&self, uid: Option<&str>, sink: &EventSink) {
+        self.edit_profile_override_with(uid, sink, open_editor);
+    }
+
+    pub(super) fn edit_profile_override_with(
+        &self,
+        uid: Option<&str>,
+        sink: &EventSink,
+        edit: impl FnOnce(&std::path::Path) -> Result<()>,
+    ) {
         let prepared = self.with_service(|service| -> Result<_> {
             let mut store = service.store()?;
             let uid = uid
@@ -103,12 +138,13 @@ impl Executor {
             ))
         });
         let result = prepared.and_then(|(path, active)| {
-            open_editor(&path)?;
-            Ok(active)
+            let before = std::fs::read(&path).ok();
+            edit(&path)?;
+            let after = std::fs::read(&path).ok();
+            Ok((before != after, active))
         });
         match result {
-            Ok(true) => Self::emit(sink, Event::Done(Done::ProfileContentChanged)),
-            Ok(false) => {
+            Ok((changed, active)) => {
                 if let Ok(rows) = self.with_service(|service| {
                     service
                         .store()
@@ -116,10 +152,21 @@ impl Executor {
                 }) {
                     Self::emit(sink, Event::Data(cvt_tui::Data::Profiles(rows)));
                 }
-                Self::emit(
-                    sink,
-                    Event::Data(cvt_tui::Data::Notice("profile override saved".to_owned())),
-                );
+                if !changed {
+                    Self::emit(
+                        sink,
+                        Event::Data(cvt_tui::Data::Notice(
+                            "profile override unchanged".to_owned(),
+                        )),
+                    );
+                } else if active {
+                    Self::emit(sink, Event::Done(Done::ProfileContentChanged));
+                } else {
+                    Self::emit(
+                        sink,
+                        Event::Data(cvt_tui::Data::Notice("profile override saved".to_owned())),
+                    );
+                }
             }
             Err(error) => Self::emit(sink, Event::Failed(error.to_string())),
         }

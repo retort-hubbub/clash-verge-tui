@@ -61,7 +61,11 @@ impl UnlockCheck {
     ];
 
     fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|check| check.name() == name)
+        match name {
+            "哔哩哔哩大陆" => Some(Self::BilibiliChinaMainland),
+            "哔哩哔哩港澳台" => Some(Self::BilibiliHkMcTw),
+            _ => Self::ALL.iter().copied().find(|check| check.name() == name),
+        }
     }
 
     const fn name(self) -> &'static str {
@@ -106,8 +110,8 @@ impl UnlockCheck {
 }
 
 pub async fn check_media_unlock_item(client: &Client, name: &str) -> Result<UnlockItem, String> {
-    let check =
-        UnlockCheck::from_name(name).ok_or_else(|| format!("未知的流媒体检测项目: {name}"))?;
+    let check = UnlockCheck::from_name(name)
+        .ok_or_else(|| format!("unknown media unlock check: {name}"))?;
 
     Ok(check.check_with_timeout(client).await)
 }

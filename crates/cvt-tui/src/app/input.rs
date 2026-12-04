@@ -4,8 +4,8 @@ use crate::action::{Action, Screen};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use super::{
-    App, DOUBLE_CLICK_WINDOW, Effect, Overlay, PromptKind, Rows, StatusKind, char_to_byte,
-    name_from_url, set_setting_text,
+    App, DOUBLE_CLICK_WINDOW, DragSelection, Effect, Overlay, PromptKind, Rows, StatusKind,
+    char_to_byte, name_from_url, set_setting_text,
 };
 use std::time::Instant;
 
@@ -32,64 +32,89 @@ impl App {
         }
     }
 
+    pub(super) fn on_paste(&mut self, pasted: &str) -> Vec<Effect> {
+        let Some(Overlay::Prompt {
+            kind,
+            mut value,
+            mut cursor,
+            ..
+        }) = self.overlay.take()
+        else {
+            return Vec::new();
+        };
+        let clean: String = pasted
+            .chars()
+            .filter(|ch| !matches!(ch, '\r' | '\n'))
+            .collect();
+        let clamped = cursor.min(value.chars().count());
+        let at = char_to_byte(&value, clamped);
+        value.insert_str(at, &clean);
+        cursor = clamped + clean.chars().count();
+        if kind == PromptKind::Search {
+            self.set_filter(&value);
+        }
+        self.overlay = Some(Overlay::Prompt {
+            label: self.prompt_label(kind),
+            kind,
+            value,
+            cursor,
+        });
+        Vec::new()
+    }
+
+    fn start_drag(&mut self, column: u16, row: u16, opened_inspect: bool) {
+        self.drag_selection = Some(DragSelection {
+            anchor: (column, row),
+            focus: (column, row),
+            active: true,
+            opened_inspect,
+        });
+    }
+
+    fn update_drag(&mut self, column: u16, row: u16) {
+        let Some(mut drag) = self.drag_selection else {
+            return;
+        };
+        if drag.opened_inspect && (column, row) != drag.anchor {
+            self.overlay = None;
+            self.overlay_copied = false;
+            drag.opened_inspect = false;
+        }
+        drag.focus = (column, row);
+        self.drag_selection = Some(drag);
+        self.last_table_click = None;
+    }
+
     pub(super) fn on_mouse(&mut self, mouse: MouseEvent) -> Vec<Effect> {
         if self.overlay.is_some() {
             return self.on_overlay_mouse(mouse);
         }
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                if mouse.row == self.viewport.1.saturating_sub(1) {
-                    self.last_table_click = None;
-                    if self.current_status().is_some() {
-                        return self.show_last_message();
-                    }
-                    if let Some(action) = crate::ui::footer_action_at(self, mouse.column) {
-                        return self.dispatch(action, false);
-                    }
-                    return Vec::new();
-                }
-                if let Some(screen) = crate::ui::tab_at(self, mouse.column, mouse.row) {
-                    self.last_table_click = None;
-                    return self.goto(screen);
-                }
-                if mouse.row == 0 {
-                    self.last_table_click = None;
-                    self.inspect_core_summary();
-                    return Vec::new();
-                }
-                if let Some(hit) = crate::ui::widgets::filter_bar_hit(self, mouse.column, mouse.row)
+                let effects = self.on_mouse_left_down(mouse.column, mouse.row);
+                let opened_inspect = matches!(
+                    self.overlay,
+                    Some(Overlay::Preview { .. } | Overlay::Message { .. })
+                );
+                if !effects.iter().any(|e| matches!(e, Effect::Quit))
+                    && (self.overlay.is_none() || opened_inspect)
                 {
-                    self.last_table_click = None;
-                    return match hit {
-                        crate::ui::widgets::FilterBarHit::Clear => {
-                            self.cancel_scope();
-                            Vec::new()
-                        }
-                        crate::ui::widgets::FilterBarHit::Edit => {
-                            self.dispatch(Action::Search, false)
-                        }
-                    };
+                    self.start_drag(mouse.column, mouse.row, opened_inspect);
+                } else {
+                    self.drag_selection = None;
                 }
-                if self.screen == Screen::Home {
-                    self.last_table_click = None;
-                    self.inspect_home();
-                    return Vec::new();
-                }
-                if self.screen == Screen::Logs {
-                    self.last_table_click = None;
-                    self.inspect_log_at(mouse.column, mouse.row);
-                    return Vec::new();
-                }
-                if crate::ui::detail_area(self).is_some_and(|area| {
-                    area.contains(ratatui::layout::Position::new(mouse.column, mouse.row))
-                }) {
-                    self.last_table_click = None;
-                    self.inspect_selection();
-                    return Vec::new();
-                }
-                self.click_table_row(mouse.column, mouse.row, false)
+                effects
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                self.update_drag(mouse.column, mouse.row);
+                Vec::new()
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                self.drag_selection = None;
+                Vec::new()
             }
             MouseEventKind::Down(MouseButton::Right) => {
+                self.drag_selection = None;
                 self.last_table_click = None;
                 if mouse.row == self.viewport.1.saturating_sub(1) {
                     return self.show_last_message();
@@ -120,6 +145,7 @@ impl App {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
                 if mouse.row > 0 && mouse.row < self.viewport.1.saturating_sub(1) =>
             {
+                self.drag_selection = None;
                 self.last_table_click = None;
                 let delta = if matches!(mouse.kind, MouseEventKind::ScrollUp) {
                     -3
@@ -135,6 +161,56 @@ impl App {
             }
             _ => Vec::new(),
         }
+    }
+
+    fn on_mouse_left_down(&mut self, column: u16, row: u16) -> Vec<Effect> {
+        if row == self.viewport.1.saturating_sub(1) {
+            self.last_table_click = None;
+            if self.current_status().is_some() {
+                return self.show_last_message();
+            }
+            if let Some(action) = crate::ui::footer_action_at(self, column) {
+                return self.dispatch(action, false);
+            }
+            return Vec::new();
+        }
+        if let Some(screen) = crate::ui::tab_at(self, column, row) {
+            self.last_table_click = None;
+            return self.goto(screen);
+        }
+        if row == 0 {
+            self.last_table_click = None;
+            self.inspect_core_summary();
+            return Vec::new();
+        }
+        if let Some(hit) = crate::ui::widgets::filter_bar_hit(self, column, row) {
+            self.last_table_click = None;
+            return match hit {
+                crate::ui::widgets::FilterBarHit::Clear => {
+                    self.cancel_scope();
+                    Vec::new()
+                }
+                crate::ui::widgets::FilterBarHit::Edit => self.dispatch(Action::Search, false),
+            };
+        }
+        if self.screen == Screen::Home {
+            self.last_table_click = None;
+            self.inspect_home();
+            return Vec::new();
+        }
+        if self.screen == Screen::Logs {
+            self.last_table_click = None;
+            self.inspect_log_at(column, row);
+            return Vec::new();
+        }
+        if crate::ui::detail_area(self)
+            .is_some_and(|area| area.contains(ratatui::layout::Position::new(column, row)))
+        {
+            self.last_table_click = None;
+            self.inspect_selection();
+            return Vec::new();
+        }
+        self.click_table_row(column, row, false)
     }
 
     pub(super) fn click_table_row(&mut self, column: u16, row: u16, inspect: bool) -> Vec<Effect> {
@@ -196,16 +272,72 @@ impl App {
     }
 
     pub(super) fn on_overlay_mouse(&mut self, mouse: MouseEvent) -> Vec<Effect> {
+        match mouse.kind {
+            MouseEventKind::Drag(MouseButton::Left) => {
+                self.update_drag(mouse.column, mouse.row);
+                return Vec::new();
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                self.drag_selection = None;
+                return Vec::new();
+            }
+            MouseEventKind::Down(MouseButton::Right) => {
+                self.drag_selection = None;
+                if matches!(self.overlay, Some(Overlay::Prompt { .. })) {
+                    return self.copy_selection();
+                }
+                return Vec::new();
+            }
+            _ => {}
+        }
         if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
             let Some(overlay) = self.overlay.clone() else {
                 return Vec::new();
             };
             match overlay {
-                Overlay::Prompt { .. } => {
-                    if let Some(accept) = crate::ui::prompt_choice_at(self, mouse.column, mouse.row)
-                    {
-                        let key = if accept { KeyCode::Enter } else { KeyCode::Esc };
-                        return self.on_overlay_key(KeyEvent::new(key, KeyModifiers::NONE));
+                Overlay::Prompt {
+                    kind,
+                    mut value,
+                    mut cursor,
+                    ..
+                } => {
+                    match crate::ui::prompt_hit_at(self, &value, cursor, mouse.column, mouse.row) {
+                        crate::ui::PromptHit::Accept => {
+                            return self
+                                .on_overlay_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                        }
+                        crate::ui::PromptHit::Cancel | crate::ui::PromptHit::Outside => {
+                            return self
+                                .on_overlay_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+                        }
+                        crate::ui::PromptHit::Copy => {
+                            return self.copy_selection();
+                        }
+                        crate::ui::PromptHit::Clear => {
+                            value.clear();
+                            cursor = 0;
+                            if kind == PromptKind::Search {
+                                self.set_filter("");
+                            }
+                            self.overlay = Some(Overlay::Prompt {
+                                label: self.prompt_label(kind),
+                                kind,
+                                value,
+                                cursor,
+                            });
+                        }
+                        crate::ui::PromptHit::InputCursor(pos) => {
+                            self.overlay = Some(Overlay::Prompt {
+                                label: self.prompt_label(kind),
+                                kind,
+                                value,
+                                cursor: pos,
+                            });
+                            self.start_drag(mouse.column, mouse.row, false);
+                        }
+                        crate::ui::PromptHit::Inside => {
+                            self.start_drag(mouse.column, mouse.row, false);
+                        }
                     }
                 }
                 Overlay::Confirm { question, .. } => {
@@ -248,12 +380,15 @@ impl App {
                             self.overlay = None;
                             self.overlay_copied = false;
                         }
-                        Some(crate::ui::OverlayHit::Body) | None => {}
+                        Some(crate::ui::OverlayHit::Body) | None => {
+                            self.start_drag(mouse.column, mouse.row, false);
+                        }
                     }
                 }
             }
             return Vec::new();
         }
+        self.drag_selection = None;
         let Some(overlay) = self.overlay.as_mut() else {
             return Vec::new();
         };

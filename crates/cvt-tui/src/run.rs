@@ -27,7 +27,8 @@ use std::time::Duration;
 
 use crossterm::cursor::Show;
 use crossterm::event::{
-    DisableMouseCapture, EnableMouseCapture, EventStream, KeyEvent, MouseButton, MouseEventKind,
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    EventStream, KeyEvent, MouseButton, MouseEventKind,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -177,7 +178,12 @@ impl TerminalScope {
             active: true,
             previous_hook: None,
         };
-        if let Err(error) = execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture) {
+        if let Err(error) = execute!(
+            io::stdout(),
+            EnterAlternateScreen,
+            EnableMouseCapture,
+            EnableBracketedPaste
+        ) {
             scope.suspend();
             return Err(RunError::Terminal(error));
         }
@@ -204,7 +210,14 @@ impl TerminalModes for TerminalScope {
         if enable_raw_mode().is_err() {
             return;
         }
-        if execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture).is_err() {
+        if execute!(
+            io::stdout(),
+            EnterAlternateScreen,
+            EnableMouseCapture,
+            EnableBracketedPaste
+        )
+        .is_err()
+        {
             // Half-taken: raw mode without the alternate screen is worse than
             // no interface at all, so it is undone rather than kept.
             let _ = disable_raw_mode();
@@ -233,6 +246,7 @@ fn give_the_terminal_back() {
     let _ = disable_raw_mode();
     let _ = execute!(
         io::stdout(),
+        DisableBracketedPaste,
         DisableMouseCapture,
         LeaveAlternateScreen,
         Show
@@ -307,6 +321,8 @@ where
     running: FuturesUnordered<EffectFuture>,
     /// Whether the input stream has ended.
     input_ended: bool,
+    /// Snapshot of the most recently rendered terminal buffer for drag-to-copy.
+    last_frame: Option<ratatui::buffer::Buffer>,
 }
 
 impl<B, E> Session<'_, B, E>
@@ -385,6 +401,17 @@ where
 
     /// Hand one event to the state machine and start what it asks for.
     async fn deliver(&mut self, event: Event) -> Result<(), RunError> {
+        if let Event::Mouse(mouse) = &event
+            && matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left))
+            && let Some(drag) = self.app.drag_selection
+            && drag.active
+            && drag.anchor != (mouse.column, mouse.row)
+            && let Some(buffer) = &self.last_frame
+        {
+            let text = ui::extract_buffer_text(buffer, drag.anchor, (mouse.column, mouse.row));
+            let effects = self.app.finish_drag_copy(text);
+            return self.perform(effects).await;
+        }
         let effects = self.app.on_event(event);
         self.perform(effects).await
     }
@@ -451,9 +478,14 @@ where
     /// Draw one frame.
     fn draw(&mut self) -> Result<(), RunError> {
         let app = &self.app;
+        let mut captured = None;
         self.terminal
-            .draw(|frame| ui::render(frame, app))
+            .draw(|frame| {
+                ui::render(frame, app);
+                captured = Some(frame.buffer_mut().clone());
+            })
             .map_err(|e| RunError::Terminal(io::Error::other(e)))?;
+        self.last_frame = captured;
         Ok(())
     }
 
@@ -487,10 +519,11 @@ fn terminal_input() -> impl Stream<Item = Event> {
             Ok(crossterm::event::Event::Mouse(mouse)) if mouse_supported(mouse.kind) => {
                 Some(Event::Mouse(mouse))
             }
+            Ok(crossterm::event::Event::Paste(text)) => Some(Event::Paste(text)),
             Ok(crossterm::event::Event::Resize(width, height)) => {
                 Some(Event::Resize(width, height))
             }
-            // Focus and paste events have no meaning for this interface.
+            // Focus events have no meaning for this interface.
             _ => None,
         }
     })
@@ -500,6 +533,8 @@ fn mouse_supported(kind: MouseEventKind) -> bool {
     matches!(
         kind,
         MouseEventKind::Down(MouseButton::Left | MouseButton::Right)
+            | MouseEventKind::Drag(MouseButton::Left)
+            | MouseEventKind::Up(MouseButton::Left)
             | MouseEventKind::ScrollUp
             | MouseEventKind::ScrollDown
     )
@@ -556,6 +591,7 @@ where
         reports: inbox,
         running: FuturesUnordered::new(),
         input_ended: false,
+        last_frame: None,
     };
     // `session` is dropped before `scope`, so the terminal is restored after
     // the last frame has been drawn and not before.
@@ -659,6 +695,7 @@ mod tests {
             reports: inbox,
             running: FuturesUnordered::new(),
             input_ended: false,
+            last_frame: None,
         };
         session.run().await?;
         // Consuming the session releases its borrows, which is what makes the
@@ -800,9 +837,79 @@ mod tests {
         let effects = app.on_event(Event::Key(key));
         assert_eq!(effects, vec![Effect::RefreshIp]);
     }
+
+    #[tokio::test]
+    async fn mouse_drag_across_rendered_screen_copies_exact_text() {
+        let fake = Arc::new(Fake::default());
+        let mut modes = Modes::default();
+        let drag_events = vec![
+            // Drag across tab bar.
+            Event::Mouse(crossterm::event::MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 0,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            }),
+            Event::Mouse(crossterm::event::MouseEvent {
+                kind: MouseEventKind::Drag(MouseButton::Left),
+                column: 11,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            }),
+            Event::Mouse(crossterm::event::MouseEvent {
+                kind: MouseEventKind::Up(MouseButton::Left),
+                column: 11,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            }),
+            // Drag across Home core status card (closes accidental inspect on drag).
+            Event::Mouse(crossterm::event::MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 1,
+                row: 2,
+                modifiers: KeyModifiers::NONE,
+            }),
+            Event::Mouse(crossterm::event::MouseEvent {
+                kind: MouseEventKind::Drag(MouseButton::Left),
+                column: 25,
+                row: 2,
+                modifiers: KeyModifiers::NONE,
+            }),
+            Event::Mouse(crossterm::event::MouseEvent {
+                kind: MouseEventKind::Up(MouseButton::Left),
+                column: 25,
+                row: 2,
+                modifiers: KeyModifiers::NONE,
+            }),
+            key(KeyCode::Char('q')),
+        ];
+        let (_app, _terminal) = drive(app(), drag_events, fake.executor(), &mut modes)
+            .await
+            .unwrap();
+        let copied: Vec<String> = fake
+            .asked()
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::CopyText { text } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            copied
+                .iter()
+                .any(|t| t.contains("[1]") && t.contains("[2]")),
+            "expected CopyText from tab bar drag, got {copied:?}"
+        );
+        assert!(
+            copied.iter().any(|t| t.contains("state: stopped")),
+            "expected CopyText from Home panel drag, got {copied:?}"
+        );
+    }
 }
 #[test]
-fn terminal_input_accepts_right_clicks_for_details() {
+fn terminal_input_accepts_right_clicks_and_drag_events() {
     assert!(mouse_supported(MouseEventKind::Down(MouseButton::Right)));
     assert!(mouse_supported(MouseEventKind::Down(MouseButton::Left)));
+    assert!(mouse_supported(MouseEventKind::Drag(MouseButton::Left)));
+    assert!(mouse_supported(MouseEventKind::Up(MouseButton::Left)));
 }

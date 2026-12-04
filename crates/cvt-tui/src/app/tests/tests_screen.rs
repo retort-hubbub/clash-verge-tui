@@ -15,7 +15,7 @@ fn the_test_queue_runs_one_at_a_time_and_cancels_as_a_batch() {
     assert_eq!(
         first,
         vec![Effect::RunTest {
-            kind: TestKind::Unlock("哔哩哔哩大陆"),
+            kind: TestKind::Unlock("Bilibili Mainland"),
             target,
             mode: ProbeMode::Connect,
         }]
@@ -30,7 +30,7 @@ fn the_test_queue_runs_one_at_a_time_and_cancels_as_a_batch() {
     // The answer to the first starts the second.
     let effects = a.on_event(Event::Data(Data::TestResult {
         mode: ProbeMode::Connect,
-        kind: TestKind::Unlock("哔哩哔哩大陆"),
+        kind: TestKind::Unlock("Bilibili Mainland"),
         target: a.tests.items()[0].target.clone(),
         result: TestResult::Passed("42 ms".to_owned()),
     }));
@@ -92,7 +92,7 @@ fn a_test_that_has_run_is_not_queued_twice() {
     let _ = press(&mut a, KeyCode::Enter);
     let _ = a.on_event(Event::Data(Data::TestResult {
         mode: ProbeMode::Connect,
-        kind: TestKind::Unlock("哔哩哔哩大陆"),
+        kind: TestKind::Unlock("Bilibili Mainland"),
         target: a.tests.items()[0].target.clone(),
         result: TestResult::Passed("12 ms".to_owned()),
     }));
@@ -191,4 +191,54 @@ fn unlock_targets_remain_the_current_route_when_proxy_groups_change() {
             .all(|row| row.target == "current route")
     );
     assert_eq!(a.tests.items().len(), 12);
+}
+
+#[test]
+fn tests_screen_localization_and_language_switch_preserve_results_without_mixing() {
+    use cvt_core::settings::Language;
+
+    let mut a = loaded();
+    goto(&mut a, Screen::Tests);
+    let _ = a.on_event(Event::Data(Data::TestResult {
+        mode: ProbeMode::Connect,
+        kind: TestKind::Unlock("Bilibili Mainland"),
+        target: "current route".to_owned(),
+        result: TestResult::Passed("Yes · 🇺🇸US".to_owned()),
+    }));
+    let _ = a.on_event(Event::Data(Data::TestResult {
+        mode: ProbeMode::Connect,
+        kind: TestKind::Unlock("Netflix"),
+        target: "current route".to_owned(),
+        result: TestResult::Failed("Failed (Network Connection)".to_owned()),
+    }));
+
+    // English mode renders pure English labels and target without Chinese names.
+    a.settings.ui.language = Language::English;
+    let en = crate::ui::tests::render_to_string_for_test(&a);
+    assert!(en.contains("Bilibili Mainland"), "{en}");
+    assert!(en.contains("current route"), "{en}");
+    assert!(en.contains("Yes · "), "{en}");
+    assert!(!en.contains("哔哩哔哩"), "{en}");
+    assert!(!en.contains("当前路由"), "{en}");
+
+    // Switching to Chinese immediately updates all checks, targets, results, and detail labels.
+    a.settings.ui.language = Language::Chinese;
+    let zh = crate::ui::tests::render_to_string_for_test(&a);
+    assert!(zh.contains("哔哩哔哩（大陆）"), "{zh}");
+    assert!(zh.contains("哔哩哔哩（港澳台）"), "{zh}");
+    assert!(zh.contains("巴哈姆特动画疯"), "{zh}");
+    assert!(zh.contains("当前路由"), "{zh}");
+    assert!(zh.contains("待运行"), "{zh}");
+    assert!(zh.contains("支持 · "), "{zh}");
+    assert!(zh.contains("检测失败（网络连接失败）"), "{zh}");
+    assert!(!zh.contains("pending"), "{zh}");
+    assert!(!zh.contains("current route"), "{zh}");
+    assert!(!zh.contains("Bahamut Anime"), "{zh}");
+
+    // Inspect copy details also use localized text and keep test results intact.
+    let copy = a.copy_selection();
+    assert!(matches!(
+        copy.as_slice(),
+        [Effect::CopyText { text }] if text.contains("哔哩哔哩（大陆）") && text.contains("支持 · ")
+    ));
 }

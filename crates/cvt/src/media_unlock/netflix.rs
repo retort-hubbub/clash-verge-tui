@@ -58,7 +58,7 @@ pub(super) async fn check_netflix(client: &Client) -> UnlockItem {
         return check_region(client).await;
     }
 
-    item(format!("Failed (状态码: {status1}_{status2})"))
+    item(format!("Failed (status {status1}_{status2})"))
 }
 
 async fn check_title(client: &Client, id: &str) -> reqwest::Result<StatusCode> {
@@ -80,7 +80,7 @@ async fn check_region(client: &Client) -> UnlockItem {
         Ok(res) => res,
         Err(e) => {
             tracing::debug!("获取 Netflix 区域信息失败: {e}");
-            return item("Yes (但无法获取区域)");
+            return item("Yes (region unavailable)");
         }
     };
 
@@ -122,7 +122,7 @@ async fn check_netflix_cdn(client: &Client) -> UnlockItem {
             .unwrap_or_else(|| item("Unknown")),
         Err(e) => {
             tracing::debug!("解析 Fast.com API 响应失败: {e}");
-            item("Failed (解析错误)")
+            item("Failed (parse error)")
         }
     }
 }

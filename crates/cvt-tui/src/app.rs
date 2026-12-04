@@ -79,6 +79,37 @@ pub const POLL_EVERY: u64 = 20;
 const NODE_HEALTH_TTL: Duration = Duration::from_secs(300);
 const DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(500);
 
+/// Active or live mouse drag selection across terminal cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DragSelection {
+    /// Terminal coordinate `(column, row)` where the drag began.
+    pub anchor: (u16, u16),
+    /// Current terminal coordinate `(column, row)` of the pointer.
+    pub focus: (u16, u16),
+    /// Whether dragging is currently active.
+    pub active: bool,
+    /// Whether the initial press opened an inspect overlay that should close once dragged.
+    pub opened_inspect: bool,
+}
+
+impl DragSelection {
+    /// Whether the pointer has moved to a different cell than the anchor.
+    #[must_use]
+    pub fn is_dragging(&self) -> bool {
+        self.active && self.anchor != self.focus
+    }
+
+    /// Selection endpoints ordered in reading order `(start, end)`.
+    #[must_use]
+    pub fn normalized(&self) -> ((u16, u16), (u16, u16)) {
+        if (self.anchor.1, self.anchor.0) <= (self.focus.1, self.focus.0) {
+            (self.anchor, self.focus)
+        } else {
+            (self.focus, self.anchor)
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // the application
 // ---------------------------------------------------------------------------
@@ -177,6 +208,8 @@ pub struct App {
     pub last_rule_test: Option<RuleTestSummary>,
     /// Whether the currently open copyable overlay was just copied.
     pub overlay_copied: bool,
+    /// Active mouse drag-to-copy selection across the terminal buffer.
+    pub drag_selection: Option<DragSelection>,
     queue: VecDeque<usize>,
     in_flight: Option<usize>,
     frozen: Option<usize>,
@@ -310,6 +343,7 @@ impl App {
             rule_providers: Vec::new(),
             last_rule_test: None,
             overlay_copied: false,
+            drag_selection: None,
             queue: VecDeque::new(),
             in_flight: None,
             frozen: None,
@@ -461,14 +495,33 @@ impl App {
 
     // -- the entry point ----------------------------------------------------
 
+    /// Complete a mouse drag-selection by copying non-empty extracted text.
+    pub fn finish_drag_copy(&mut self, text: String) -> Vec<Effect> {
+        self.drag_selection = None;
+        self.last_table_click = None;
+        if text.trim().is_empty() {
+            return Vec::new();
+        }
+        self.set_status(StatusKind::Info, self.tr("copied to clipboard").to_owned());
+        vec![Effect::CopyText { text }]
+    }
+
     /// Handle one event, and return what the binary should do about it.
     pub fn on_event(&mut self, event: Event) -> Vec<Effect> {
         let prev_overlay = self.overlay.as_ref().map(Overlay::title);
         let effects = match event {
-            Event::Key(key) => self.on_key(key),
+            Event::Key(key) => {
+                self.drag_selection = None;
+                self.on_key(key)
+            }
             Event::Mouse(mouse) => self.on_mouse(mouse),
+            Event::Paste(text) => {
+                self.drag_selection = None;
+                self.on_paste(&text)
+            }
             Event::Tick => self.on_tick(),
             Event::Resize(width, height) => {
+                self.drag_selection = None;
                 self.viewport = (width, height);
                 self.sync_scroll();
                 Vec::new()

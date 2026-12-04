@@ -39,15 +39,17 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, app: &App) {
 
 fn row(check: &TestRow, app: &App) -> Row<'static> {
     let theme = app.theme;
-    let (value, style) = match &check.result {
-        TestResult::Pending => (app.tr("pending").to_owned(), theme.dim()),
-        TestResult::Running => (app.tr("running…").to_owned(), theme.warn()),
-        TestResult::Passed(value) => (value.clone(), theme.ok()),
-        TestResult::Failed(reason) => (reason.clone(), theme.error()),
+    let value = crate::i18n::test_result_text(app.language(), check.kind, &check.result);
+    let style = match &check.result {
+        TestResult::Pending => theme.dim(),
+        TestResult::Running => theme.warn(),
+        TestResult::Passed(_) => theme.ok(),
+        TestResult::Failed(_) => theme.error(),
     };
     Row::new(vec![
-        Cell::from(app.tr(check.kind.label()).to_owned()).style(theme.text()),
-        Cell::from(check.target.clone()).style(theme.dim()),
+        Cell::from(crate::i18n::test_kind_label(app.language(), check.kind).to_owned())
+            .style(theme.text()),
+        Cell::from(app.tr(&check.target).to_owned()).style(theme.dim()),
         Cell::from(value).style(style),
     ])
 }
@@ -57,18 +59,16 @@ fn detail(frame: &mut Frame<'_>, area: Rect, app: &App) {
     let mut rows: Vec<(&str, String)> = Vec::new();
     match app.tests.selected_item() {
         Some(test) => {
-            rows.push(("check", app.tr(test.kind.label()).to_owned()));
-            rows.push(("target", test.target.clone()));
+            rows.push((
+                "check",
+                crate::i18n::test_kind_label(app.language(), test.kind).to_owned(),
+            ));
+            rows.push(("target", app.tr(&test.target).to_owned()));
             rows.push(("what it does", app.tr(test.kind.description()).to_owned()));
-            let result = match &test.result {
-                TestResult::Failed(reason)
-                    if matches!(test.kind, crate::row::TestKind::Unlock(_)) =>
-                {
-                    reason.clone()
-                }
-                other => other.label(),
-            };
-            rows.push(("result", result));
+            rows.push((
+                "result",
+                crate::i18n::test_result_text(app.language(), test.kind, &test.result),
+            ));
         }
         None => rows.push((
             "hint",
@@ -76,4 +76,23 @@ fn detail(frame: &mut Frame<'_>, area: Rect, app: &App) {
         )),
     }
     w::details(frame, area, app, " selected check ", &rows);
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+pub(crate) fn render_to_string_for_test(app: &App) -> String {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
+    terminal.draw(|frame| super::render(frame, app)).unwrap();
+    let buf = terminal.backend().buffer();
+    super::extract_buffer_text(
+        buf,
+        (0, 0),
+        (
+            buf.area.right().saturating_sub(1),
+            buf.area.bottom().saturating_sub(1),
+        ),
+    )
 }

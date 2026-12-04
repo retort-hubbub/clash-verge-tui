@@ -93,7 +93,10 @@ pub(super) async fn check_disney_plus(client: &Client) -> UnlockItem {
         Some(true) => UnlockItem::checked_region(DISNEY_NAME, "Yes", region),
         Some(false) => item(
             "Soon",
-            Some(format!("{}（即将上线）", UnlockItem::region_label(region))),
+            Some(format!(
+                "{} (coming soon)",
+                UnlockItem::region_label(region)
+            )),
         ),
         None => item(format!("Failed (Unknown region status for {region})"), None),
     }

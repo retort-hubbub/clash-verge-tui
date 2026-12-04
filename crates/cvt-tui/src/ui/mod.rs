@@ -58,6 +58,94 @@ pub fn render(frame: &mut Frame<'_>, app: &App) {
     if let Some(overlay) = &app.overlay {
         draw_overlay(frame, area, app, overlay);
     }
+    if let Some(drag) = app.drag_selection
+        && drag.is_dragging()
+    {
+        paint_drag_selection(frame.buffer_mut(), app.theme, drag);
+    }
+}
+
+fn clamp_drag(
+    area: Rect,
+    ((x0, y0), (x1, y1)): ((u16, u16), (u16, u16)),
+) -> ((u16, u16), (u16, u16)) {
+    let max_x = area.right().saturating_sub(1);
+    let max_y = area.bottom().saturating_sub(1);
+    (
+        (x0.clamp(area.x, max_x), y0.clamp(area.y, max_y)),
+        (x1.clamp(area.x, max_x), y1.clamp(area.y, max_y)),
+    )
+}
+
+fn paint_drag_selection(
+    buffer: &mut ratatui::buffer::Buffer,
+    theme: Theme,
+    drag: crate::app::DragSelection,
+) {
+    let area = buffer.area;
+    if area.is_empty() {
+        return;
+    }
+    let (start, end) = clamp_drag(area, drag.normalized());
+    let style = theme.selection();
+    for y in start.1..=end.1 {
+        let x0 = if y == start.1 { start.0 } else { area.x };
+        let x1 = if y == end.1 {
+            end.0
+        } else {
+            area.right().saturating_sub(1)
+        };
+        for x in x0..=x1 {
+            if let Some(cell) = buffer.cell_mut((x, y)) {
+                cell.set_style(style);
+            }
+        }
+    }
+}
+
+/// Extract terminal buffer text covered between `a` and `b` in reading order.
+#[must_use]
+pub fn extract_buffer_text(
+    buffer: &ratatui::buffer::Buffer,
+    a: (u16, u16),
+    b: (u16, u16),
+) -> String {
+    let area = buffer.area;
+    if area.is_empty() {
+        return String::new();
+    }
+    let ordered = if (a.1, a.0) <= (b.1, b.0) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let (start, end) = clamp_drag(area, ordered);
+    let mut lines = Vec::new();
+    for y in start.1..=end.1 {
+        let x0 = if y == start.1 { start.0 } else { area.x };
+        let x1 = if y == end.1 {
+            end.0
+        } else {
+            area.right().saturating_sub(1)
+        };
+        let mut row_text = String::new();
+        let mut x = x0;
+        while x <= x1 {
+            if let Some(cell) = buffer.cell((x, y)) {
+                let sym = cell.symbol();
+                let w = UnicodeWidthStr::width(sym);
+                row_text.push_str(sym);
+                x = x.saturating_add(u16::try_from(w.max(1)).unwrap_or(1));
+            } else {
+                x = x.saturating_add(1);
+            }
+        }
+        lines.push(row_text.trim_end().to_owned());
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines.join("\n")
 }
 
 /// Draw the screen that is on show.
@@ -112,7 +200,7 @@ fn tab_bar(frame: &mut Frame<'_>, area: Rect, app: &App) {
     frame.render_widget(
         Tabs::new(titles)
             .select(index)
-            .divider("│")
+            .divider(" ")
             .highlight_style(ratatui::style::Style::default()),
         chunks[0],
     );
@@ -234,11 +322,12 @@ pub(crate) fn detail_area(app: &App) -> Option<Rect> {
 }
 
 /// How the core's state reads.
-fn core_style(status: &CoreStatus, theme: Theme) -> ratatui::style::Style {
+pub(crate) fn core_style(status: &CoreStatus, theme: Theme) -> ratatui::style::Style {
     match status {
         CoreStatus::Running { .. } => theme.ok(),
         CoreStatus::Stopped => theme.dim(),
-        CoreStatus::NotInstalled | CoreStatus::StalePid { .. } => theme.warn(),
+        CoreStatus::StalePid { .. } => theme.warn(),
+        CoreStatus::NotInstalled => theme.error(),
     }
 }
 
@@ -325,32 +414,7 @@ fn prompt(frame: &mut Frame<'_>, area: Rect, app: &App, label: &str, value: &str
     // space is part of the window, so the arithmetic is over `inner + 1` cells.
     let chars: Vec<char> = value.chars().collect();
     let cursor = cursor.min(chars.len());
-    // Four cells are not the value's: the two borders, the leading space, and
-    // the caret cell itself — which is a space past the end whenever the cursor
-    // is there, which is where it is while anything is being typed.
-    let inner = usize::from(width).saturating_sub(4);
-    // The window is measured in *columns* and walks back from the cursor until
-    // the cells are used up, rather than counting characters: one CJK character
-    // is two cells, and taking `inner` characters of them overflowed the popup
-    // by exactly as many as were wide.
-    // One of those cells is the caret's, which is a space past the end of the
-    // value whenever the cursor is there — where it is while anything is being
-    // typed. Reserving it is what stops a value that exactly fills the popup
-    // from pushing the caret off the edge.
-    let room = inner.saturating_sub(1);
-    let mut start = cursor;
-    let mut cells = 0;
-    while start > 0 {
-        // The true width, not a minimum of one: a combining mark occupies no
-        // cell of its own, and counting it as one walked the window back a
-        // character too few.
-        let wide = cell_width(chars[start - 1]);
-        if cells + wide > room {
-            break;
-        }
-        cells += wide;
-        start -= 1;
-    }
+    let start = prompt_window(width, &chars, cursor);
     let visible: String = chars[start..].iter().collect();
     // A **character** index into `visible`, not the column count: `cells` is
     // columns, and using it here took `before` past the cursor by one character
@@ -374,11 +438,18 @@ fn prompt(frame: &mut Frame<'_>, area: Rect, app: &App, label: &str, value: &str
         Span::styled(under.to_string(), app.theme.selection()),
         Span::styled(after, app.theme.text()),
     ]);
-    let buttons = Line::from(vec![
-        Span::styled(app.tr(" [Enter] accept "), app.theme.ok()),
-        Span::styled("   ", app.theme.key_label()),
-        Span::styled(app.tr(" [Esc] cancel "), app.theme.warn()),
-    ]);
+    let mut button_spans = Vec::new();
+    for (kind, text) in prompt_buttons(app, popup.width) {
+        let style = match kind {
+            Some(PromptHit::Accept) => app.theme.ok(),
+            Some(PromptHit::Cancel) => app.theme.warn(),
+            Some(PromptHit::Copy) => app.theme.info(),
+            Some(PromptHit::Clear) => app.theme.dim(),
+            _ => app.theme.key_label(),
+        };
+        button_spans.push(Span::styled(text, style));
+    }
+    let buttons = Line::from(button_spans);
     frame.render_widget(
         Paragraph::new(Text::from(vec![line, buttons])).block(w::panel(
             Line::from(format!(" {} ", app.tr(label))),
@@ -388,29 +459,112 @@ fn prompt(frame: &mut Frame<'_>, area: Rect, app: &App, label: &str, value: &str
     );
 }
 
-fn prompt_popup_rect(area: Rect) -> Rect {
+pub(crate) fn prompt_popup_rect(area: Rect) -> Rect {
     w::centered(area, area.width.saturating_sub(4).clamp(8, 72), 4)
 }
 
-/// Which button in a text prompt was clicked.
-pub(crate) fn prompt_choice_at(app: &App, column: u16, row: u16) -> Option<bool> {
+fn prompt_window(width: u16, chars: &[char], cursor: usize) -> usize {
+    // Four cells are not the value's: the two borders, the leading space, and
+    // the caret cell itself — which is a space past the end whenever the cursor
+    // is there, which is where it is while anything is being typed.
+    let room = usize::from(width).saturating_sub(4).saturating_sub(1);
+    let mut start = cursor.min(chars.len());
+    let mut cells = 0;
+    while start > 0 {
+        // The true width, not a minimum of one: a combining mark occupies no
+        // cell of its own, and counting it as one walked the window back a
+        // character too few.
+        let wide = cell_width(chars[start - 1]);
+        if cells + wide > room {
+            break;
+        }
+        cells += wide;
+        start -= 1;
+    }
+    start
+}
+
+/// Interactive region hit in the prompt modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PromptHit {
+    Accept,
+    Cancel,
+    Copy,
+    Clear,
+    InputCursor(usize),
+    Inside,
+    Outside,
+}
+
+fn prompt_buttons(app: &App, width: u16) -> Vec<(Option<PromptHit>, &str)> {
+    let accept = app.tr(" [Enter] accept ");
+    let cancel = app.tr(" [Esc] cancel ");
+    let copy = app.tr(" [Copy] ");
+    let clear = app.tr(" [Clear] ");
+    let inner = usize::from(width.saturating_sub(2));
+
+    let mut out = vec![
+        (Some(PromptHit::Accept), accept),
+        (None, "  "),
+        (Some(PromptHit::Cancel), cancel),
+    ];
+    let mut used = accept.width() + 2 + cancel.width();
+    if used + 2 + copy.width() <= inner {
+        out.push((None, "  "));
+        out.push((Some(PromptHit::Copy), copy));
+        used += 2 + copy.width();
+    }
+    if used + 2 + clear.width() <= inner {
+        out.push((None, "  "));
+        out.push((Some(PromptHit::Clear), clear));
+    }
+    out
+}
+
+/// Which interactive part of a text prompt was clicked.
+pub(crate) fn prompt_hit_at(
+    app: &App,
+    value: &str,
+    cursor: usize,
+    column: u16,
+    row: u16,
+) -> PromptHit {
     let popup = prompt_popup_rect(Rect::new(0, 0, app.viewport.0, app.viewport.1));
-    if row != popup.y.saturating_add(2) {
-        return None;
+    if !popup.contains(Position::new(column, row)) {
+        return PromptHit::Outside;
     }
-    let start = popup.x.saturating_add(1);
-    let accept = app.tr(" [Enter] accept ").width();
-    let cancel = app.tr(" [Esc] cancel ").width();
-    let x = usize::from(column.saturating_sub(start));
-    if column < start {
-        None
-    } else if x < accept {
-        Some(true)
-    } else if (accept + 3..accept + 3 + cancel).contains(&x) {
-        Some(false)
-    } else {
-        None
+    if row == popup.y.saturating_add(1)
+        && column >= popup.x.saturating_add(1)
+        && column < popup.right().saturating_sub(1)
+    {
+        let chars: Vec<char> = value.chars().collect();
+        let start = prompt_window(popup.width, &chars, cursor.min(chars.len()));
+        if column <= popup.x.saturating_add(1) {
+            return PromptHit::InputCursor(start);
+        }
+        let target_col = usize::from(column.saturating_sub(popup.x.saturating_add(2)));
+        let mut col = 0usize;
+        for (offset, ch) in chars[start..].iter().enumerate() {
+            let w = cell_width(*ch);
+            if w > 0 && target_col < col + w {
+                return PromptHit::InputCursor(start + offset);
+            }
+            col += w;
+        }
+        return PromptHit::InputCursor(chars.len());
     }
+    if row == popup.y.saturating_add(2) && column >= popup.x.saturating_add(1) {
+        let mut x = usize::from(popup.x.saturating_add(1));
+        let col = usize::from(column);
+        for (hit, label) in prompt_buttons(app, popup.width) {
+            let end = x + label.width();
+            if col >= x && col < end {
+                return hit.unwrap_or(PromptHit::Inside);
+            }
+            x = end;
+        }
+    }
+    PromptHit::Inside
 }
 
 /// A question about something destructive.

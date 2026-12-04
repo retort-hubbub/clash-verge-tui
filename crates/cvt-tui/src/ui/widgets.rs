@@ -367,13 +367,28 @@ pub fn message(frame: &mut Frame<'_>, area: Rect, theme: Theme, text: &str) {
 
 /// A pane of `label: value` rows, wrapped, with a title.
 pub fn details(frame: &mut Frame<'_>, area: Rect, app: &App, title: &str, rows: &[(&str, String)]) {
+    let styled: Vec<(&str, String, Option<Style>)> = rows
+        .iter()
+        .map(|(label, value)| (*label, value.clone(), None))
+        .collect();
+    styled_details(frame, area, app, title, &styled);
+}
+
+/// A pane of `label: value` rows with per-row value styling.
+pub fn styled_details(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    app: &App,
+    title: &str,
+    rows: &[(&str, String, Option<Style>)],
+) {
     let theme = app.theme;
     let lines: Vec<Line<'static>> = rows
         .iter()
-        .map(|(label, value)| {
+        .map(|(label, value, style)| {
             Line::from(vec![
                 Span::styled(format!("{}: ", app.tr(label)), theme.dim()),
-                Span::styled(value.clone(), theme.text()),
+                Span::styled(value.clone(), style.unwrap_or_else(|| theme.text())),
             ])
         })
         .collect();

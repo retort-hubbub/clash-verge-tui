@@ -9,7 +9,7 @@ use cvt_core::profile::item::ProfileType;
 use cvt_core::settings::Language;
 
 use crate::action::Screen;
-use crate::row::ProfileRow;
+use crate::row::{ProfileRow, TestKind, TestResult};
 
 /// Explain observable ownership and the exact local-only change being offered.
 pub(crate) fn dns_conflict(
@@ -602,6 +602,8 @@ pub fn text(language: Language, english: &str) -> &str {
         "a local profile has no subscription URL" => "本地配置没有订阅 URL",
         "select a base profile first" => "请先选择一个基础配置",
         "profile override saved" => "订阅覆写已保存",
+        "profile override unchanged" => "订阅覆写未变更",
+        "profile document unchanged" => "配置文件未变更",
         "core startup timed out before configuration synchronization" => {
             "等待内核启动超时，配置尚未同步"
         }
@@ -950,6 +952,8 @@ pub fn text(language: Language, english: &str) -> &str {
         "Esc/Enter close" => "Esc/Enter 关闭",
         " [Enter] accept " => " [Enter] 确认 ",
         " [Esc] cancel " => " [Esc] 取消 ",
+        " [Copy] " => " [复制] ",
+        " [Clear] " => " [清空] ",
         "warning" => "警告",
         "error" => "错误",
         "download and replace the core binary?" => "是否下载并替换内核？",
@@ -1270,7 +1274,7 @@ pub fn format_status(language: Language, text: &str) -> String {
         .strip_prefix('`')
         .and_then(|rest| rest.strip_suffix("` has already run; press c to clear it"))
     {
-        return format!("“{label}”已经运行；按 c 清空结果");
+        return format!("“{}”已经运行；按 c 清空结果", test_kind_name_zh(label));
     }
     if let Some(key) = text
         .strip_prefix('`')
@@ -1283,7 +1287,10 @@ pub fn format_status(language: Language, text: &str) -> String {
         .and_then(|rest| rest.split_once("` ("))
         && let Some(count) = count.strip_suffix(" in the batch)")
     {
-        return format!("“{label}”已加入队列（本批共 {count} 项）");
+        return format!(
+            "“{}”已加入队列（本批共 {count} 项）",
+            test_kind_name_zh(label)
+        );
     }
     if let Some(level) = text.strip_prefix("core log level is now ") {
         return format!("内核日志级别已设为 {level}");
@@ -1308,6 +1315,146 @@ pub fn format_status(language: Language, text: &str) -> String {
     }
 
     text.to_owned()
+}
+
+fn test_kind_name_zh(name: &str) -> &str {
+    match name {
+        "group latency" => "代理组延迟",
+        "node latency" => "节点延迟",
+        "Bilibili Mainland" | "哔哩哔哩大陆" => "哔哩哔哩（大陆）",
+        "Bilibili HK/TW" | "哔哩哔哩港澳台" => "哔哩哔哩（港澳台）",
+        "Bahamut Anime" => "巴哈姆特动画疯",
+        "ChatGPT Web" => "ChatGPT 网页版",
+        other => other,
+    }
+}
+
+/// Localized check name for [`TestKind`].
+#[must_use]
+pub(crate) fn test_kind_label(language: Language, kind: TestKind) -> &'static str {
+    match language {
+        Language::English => kind.label(),
+        Language::Chinese => match kind {
+            TestKind::GroupLatency => "代理组延迟",
+            TestKind::NodeLatency => "节点延迟",
+            TestKind::Unlock("Bilibili Mainland" | "哔哩哔哩大陆") => "哔哩哔哩（大陆）",
+            TestKind::Unlock("Bilibili HK/TW" | "哔哩哔哩港澳台") => "哔哩哔哩（港澳台）",
+            TestKind::Unlock("Bahamut Anime") => "巴哈姆特动画疯",
+            TestKind::Unlock("ChatGPT Web") => "ChatGPT 网页版",
+            TestKind::Unlock(other) => other,
+        },
+    }
+}
+
+fn translate_region_zh(region: &str) -> String {
+    region.replace(" (coming soon)", "（即将上线）")
+}
+
+/// Localized test outcome string for both table cells and detail panes.
+#[must_use]
+pub(crate) fn test_result_text(language: Language, kind: TestKind, result: &TestResult) -> String {
+    match result {
+        TestResult::Pending => text(language, "pending").to_owned(),
+        TestResult::Running => text(language, "running…").to_owned(),
+        TestResult::Passed(value) => {
+            if language == Language::English {
+                return value.clone();
+            }
+            if value == "Yes" {
+                return "支持".to_owned();
+            }
+            if let Some(region) = value.strip_prefix("Yes · ") {
+                return format!("支持 · {}", translate_region_zh(region));
+            }
+            if matches!(
+                value.as_str(),
+                "Yes (region unavailable)" | "Yes (但无法获取区域)"
+            ) {
+                return "支持（无法获取区域）".to_owned();
+            }
+            if let Some(count) = value.strip_suffix(" members answered") {
+                return format!("{count} 个节点有响应");
+            }
+            translate_region_zh(value)
+        }
+        TestResult::Failed(reason) => {
+            if language == Language::English {
+                return if matches!(kind, TestKind::Unlock(_)) {
+                    reason.clone()
+                } else {
+                    format!("failed: {reason}")
+                };
+            }
+            if reason == "No" {
+                return "不支持".to_owned();
+            }
+            if let Some(region) = reason.strip_prefix("No · ") {
+                return format!("不支持 · {}", translate_region_zh(region));
+            }
+            if reason == "Soon" {
+                return "即将上线".to_owned();
+            }
+            if let Some(region) = reason.strip_prefix("Soon · ") {
+                return format!("即将上线 · {}", translate_region_zh(region));
+            }
+            if let Some(code) = reason
+                .strip_prefix("Failed (status ")
+                .and_then(|s| s.strip_suffix(')'))
+                .or_else(|| {
+                    reason
+                        .strip_prefix("Failed (状态码: ")
+                        .and_then(|s| s.strip_suffix(')'))
+                })
+            {
+                return format!("检测失败（状态码：{code}）");
+            }
+            if let Some(detail) = reason
+                .strip_prefix("Failed (GraphQL: ")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                return format!("检测失败（GraphQL：{detail}）");
+            }
+            if let Some(region) = reason
+                .strip_prefix("Failed (Unknown region status for ")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                return format!("检测失败（未知区域状态：{region}）");
+            }
+            if let Some(detail) = reason
+                .strip_prefix("Failed (Cannot extract refresh token: ")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                return format!("检测失败（无法提取刷新令牌：{detail}）");
+            }
+            if let Some(name) = reason.strip_prefix("unknown media unlock check: ") {
+                return format!("未知的流媒体检测项目：{name}");
+            }
+            match reason.as_str() {
+                "Unknown" => "未知".to_owned(),
+                "Originals Only" => "仅自制剧".to_owned(),
+                "No (IP Banned By Netflix)" => "不支持（IP 被 Netflix 封禁）".to_owned(),
+                "No (IP Banned By Disney+)" => "不支持（IP 被 Disney+ 封禁）".to_owned(),
+                "No (Service Not Available)" => "不支持（服务不可用）".to_owned(),
+                "Failed" => "检测失败".to_owned(),
+                "Failed (Network Connection)" => "检测失败（网络连接失败）".to_owned(),
+                "Failed (Cannot Read Response)" => "检测失败（无法读取响应）".to_owned(),
+                "Failed (PAGE ERROR)" => "检测失败（页面异常）".to_owned(),
+                "Failed (CDN API)" => "检测失败（CDN 接口异常）".to_owned(),
+                "Failed (parse error)" | "Failed (解析错误)" => {
+                    "检测失败（解析错误）".to_owned()
+                }
+                "Failed (Invalid GraphQL Response)" => "检测失败（无效的 GraphQL 响应）".to_owned(),
+                "Failed (Cannot extract assertion)" => "检测失败（无法提取认证信息）".to_owned(),
+                "Failed (Cannot read token response)" => "检测失败（无法读取令牌响应）".to_owned(),
+                "no HTTP or mixed proxy listener is deployed" => {
+                    "未启用 HTTP 或混合代理监听端口".to_owned()
+                }
+                "test cancelled" => "测试已取消".to_owned(),
+                "no member of the group answered" => "组内所有节点均无响应".to_owned(),
+                _ => format!("失败：{reason}"),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1384,5 +1531,47 @@ mod tests {
                 "{english}"
             );
         }
+    }
+
+    #[test]
+    fn tests_screen_services_and_outcomes_localize_both_languages() {
+        for kind in crate::row::TestKind::all() {
+            assert_eq!(test_kind_label(Language::English, kind), kind.label());
+        }
+        assert_eq!(
+            test_kind_label(Language::Chinese, TestKind::Unlock("Bilibili Mainland")),
+            "哔哩哔哩（大陆）"
+        );
+        assert_eq!(
+            test_result_text(
+                Language::Chinese,
+                TestKind::Unlock("Netflix"),
+                &TestResult::Pending
+            ),
+            "待运行"
+        );
+        assert_eq!(
+            test_result_text(
+                Language::Chinese,
+                TestKind::Unlock("Disney+"),
+                &TestResult::Failed("Soon · 🇺🇸US (coming soon)".to_owned())
+            ),
+            "即将上线 · 🇺🇸US（即将上线）"
+        );
+        assert_eq!(
+            test_result_text(
+                Language::Chinese,
+                TestKind::Unlock("Prime Video"),
+                &TestResult::Failed("Failed (Network Connection)".to_owned())
+            ),
+            "检测失败（网络连接失败）"
+        );
+        assert_eq!(
+            format_status(
+                Language::Chinese,
+                "`Bilibili Mainland` has already run; press c to clear it"
+            ),
+            "“哔哩哔哩（大陆）”已经运行；按 c 清空结果"
+        );
     }
 }

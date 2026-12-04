@@ -222,10 +222,16 @@ impl App {
             }),
             Screen::Tests => self.tests.selected_item().map(|row| {
                 vec![
-                    ("check", self.tr(row.kind.label()).to_owned()),
-                    ("target", row.target.clone()),
+                    (
+                        "check",
+                        crate::i18n::test_kind_label(self.language(), row.kind).to_owned(),
+                    ),
+                    ("target", self.tr(&row.target).to_owned()),
                     ("what it does", self.tr(row.kind.description()).to_owned()),
-                    ("result", row.result.label()),
+                    (
+                        "result",
+                        crate::i18n::test_result_text(self.language(), row.kind, &row.result),
+                    ),
                 ]
             }),
             Screen::Settings => self.settings_rows.selected_item().map(|row| {

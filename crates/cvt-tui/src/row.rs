@@ -596,8 +596,8 @@ impl TestKind {
     #[must_use]
     pub fn all() -> [Self; 12] {
         [
-            Self::Unlock("哔哩哔哩大陆"),
-            Self::Unlock("哔哩哔哩港澳台"),
+            Self::Unlock("Bilibili Mainland"),
+            Self::Unlock("Bilibili HK/TW"),
             Self::Unlock("ChatGPT Web"),
             Self::Unlock("Claude"),
             Self::Unlock("Gemini"),
@@ -669,7 +669,15 @@ impl TestResult {
 impl Filterable for TestRow {
     fn matches_filter(&self, needle: &str) -> bool {
         contains_ignore_case(self.kind.label(), needle)
+            || contains_ignore_case(
+                crate::i18n::test_kind_label(cvt_core::settings::Language::Chinese, self.kind),
+                needle,
+            )
             || contains_ignore_case(&self.target, needle)
+            || contains_ignore_case(
+                crate::i18n::text(cvt_core::settings::Language::Chinese, &self.target),
+                needle,
+            )
     }
 }
 

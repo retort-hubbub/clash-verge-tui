@@ -3,10 +3,10 @@ use serde::Deserialize;
 
 use super::UnlockItem;
 
-pub(crate) const BILIBILI_CHINA_MAINLAND_NAME: &str = "哔哩哔哩大陆";
+pub(crate) const BILIBILI_CHINA_MAINLAND_NAME: &str = "Bilibili Mainland";
 const BILIBILI_CHINA_MAINLAND_URL: &str = "https://api.bilibili.com/pgc/player/web/playurl?avid=82846771&qn=0&type=&otype=json&ep_id=307247&fourk=1&fnver=0&fnval=16&module=bangumi";
 
-pub(crate) const BILIBILI_HK_MC_TW_NAME: &str = "哔哩哔哩港澳台";
+pub(crate) const BILIBILI_HK_MC_TW_NAME: &str = "Bilibili HK/TW";
 const BILIBILI_HK_MC_TW_URL: &str = "https://api.bilibili.com/pgc/player/web/playurl?avid=18281381&cid=29892777&qn=0&type=&otype=json&ep_id=183799&fourk=1&fnver=0&fnval=16&module=bangumi";
 
 #[derive(Deserialize)]

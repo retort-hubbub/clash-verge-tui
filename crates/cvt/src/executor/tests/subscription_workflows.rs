@@ -352,3 +352,51 @@ async fn low_port_dns_start_requests_authorization_before_launch() {
     );
     assert!(!executor.with_service(|service| service.core_status().is_running()));
 }
+
+#[tokio::test]
+async fn edit_profile_override_skips_reload_when_file_is_unchanged() {
+    let (_home, executor) = fixture("https://old.example/sub");
+    let (sender, mut rx) = mpsc::channel(64);
+    let sink = EventSink::new(sender);
+
+    // No-op editor leaves override bytes untouched: must not trigger ProfileContentChanged.
+    executor.edit_profile_override_with(Some("base"), &sink, |_path| Ok(()));
+    assert!(matches!(
+        next(&mut rx).await,
+        Event::Data(Data::Profiles(_))
+    ));
+    assert!(matches!(
+        next(&mut rx).await,
+        Event::Data(Data::Notice(ref msg)) if msg == "profile override unchanged"
+    ));
+    assert!(rx.try_recv().is_err());
+
+    // Modified override for active profile triggers ProfileContentChanged.
+    executor.edit_profile_override_with(Some("base"), &sink, |path| {
+        std::fs::write(path, "rules:\n  - DOMAIN,modified.example,DIRECT\n")
+            .map_err(|e| Error::io(path, e))
+    });
+    assert!(matches!(
+        next(&mut rx).await,
+        Event::Data(Data::Profiles(_))
+    ));
+    assert!(matches!(
+        next(&mut rx).await,
+        Event::Done(Done::ProfileContentChanged)
+    ));
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn edit_profile_document_skips_reload_when_file_is_unchanged() {
+    let (_home, executor) = fixture("https://old.example/sub");
+    let (sender, mut rx) = mpsc::channel(64);
+    let sink = EventSink::new(sender);
+
+    executor.edit_profile_document_with("base", &sink, |_path| Ok(()));
+    assert!(matches!(
+        next(&mut rx).await,
+        Event::Data(Data::Notice(ref msg)) if msg == "profile document unchanged"
+    ));
+    assert!(rx.try_recv().is_err());
+}

@@ -37,19 +37,12 @@ fn status(frame: &mut Frame<'_>, area: Rect, app: &App) {
     } else {
         app.tr("local")
     };
-    let state_glyph = match app.core {
-        cvt_core::mihomo::supervisor::CoreStatus::Running { .. } => "● ",
-        cvt_core::mihomo::supervisor::CoreStatus::Stopped => "○ ",
-        cvt_core::mihomo::supervisor::CoreStatus::NotInstalled
-        | cvt_core::mihomo::supervisor::CoreStatus::StalePid { .. } => "▲ ",
-    };
+    let state_style = super::core_style(&app.core, app.theme);
     let rows = [
         (
             "state",
-            format!(
-                "{state_glyph}{}",
-                crate::i18n::core_status(app.language(), &app.core)
-            ),
+            crate::i18n::core_status(app.language(), &app.core),
+            Some(state_style),
         ),
         (
             "mode",
@@ -57,15 +50,19 @@ fn status(frame: &mut Frame<'_>, area: Rect, app: &App) {
                 || app.tr("unknown").to_owned(),
                 |mode| app.tr(mode).to_owned(),
             ),
+            None,
         ),
-        ("type", core_type.to_owned()),
+        ("type", core_type.to_owned(), None),
         (
             "version",
-            app.version.clone().unwrap_or_else(|| "unknown".to_owned()),
+            app.version
+                .clone()
+                .unwrap_or_else(|| app.tr("unknown").to_owned()),
+            None,
         ),
-        ("data directory", app.home.display().to_string()),
+        ("data directory", app.home.display().to_string(), None),
     ];
-    w::details(frame, area, app, " core ", &rows);
+    w::styled_details(frame, area, app, " core ", &rows);
 }
 
 /// Traffic: a sparkline of recent samples and a gauge against the peak.

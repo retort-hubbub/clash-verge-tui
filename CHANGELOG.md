@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-04
+
+### Added
+
+- **Active Rule Testing (`cvt rules test` & `[t]` in Rules tab)**: Added `cvt_core::model::rule_matcher` to evaluate domains, URLs, `host:port`, IPv4, and IPv6 targets (with `--port`, `--src-ip`, `--process`, `--network`, and `--no-dns` flags on CLI) against live Mihomo rules + `/dns/query` or offline active configuration, tracing active outbound chains, disabled/shadowed hits, `no-resolve`, `RULE-SET`, `AND`/`OR`/`NOT`, and earlier opaque `GEOIP`/`GEOSITE`/`.mrs` rules; highlights and selects the matched rule in the TUI and displays a copyable report (`cvt.rules.test.v1`).
+- **Structured Filtering (`Connections` & `Logs` + `cvt connections list --filter`)**: Upgraded filtering across connections and logs with multi-keyword AND, `-negation`, `"quoted phrases"`, and field prefixes (`host:`, `dst:`, `proc:`, `rule:`, `chain:`, `net:`, `id:`, `level:`, `time:`, `msg:`), rendered with a clickable 1-row inline filter bar (`[/ edit]` / `[Esc clear]`), match highlighting, and helpful filtered empty-state prompts.
+- **Universal Copy & Cross-Platform Clipboard**: Added `[y copy]` / `[✓ copied]` and `[Esc close]` controls in `Preview` and `Message` modals (`y`, `c`, `Ctrl+Y`, or mouse click without accidentally dismissing the modal), direct screen copying (`Home`, `Connections`, `Rules`, `Logs`, `Tests`, `Settings`, `Help`) without opening unwanted popups, Windows clipboard support (`powershell` UTF-8 / `clip.exe`), `tmux load-buffer -`, and OSC 52 DCS passthrough for `tmux` / GNU `screen`.
+- **UI/UX Polish & Theme Presets**: Added `ui.theme` (`ThemePreset`: `default`, `ocean`, `nord`, `gruvbox`, `catppuccin`, `high-contrast`), higher-contrast semantic `Theme::text()` across tables and details, `[TUN]` status badge in the tab bar, core state glyphs (`●`/`○`/`▲`), `│` tab dividers, and list row position indicators (`[idx/total]`).
+- **Compatibility, Doctor & Cross-Platform Tooling**: Added `tun-readiness` check to `cvt doctor`, `.zip` archive extraction for Windows `mihomo` downloads and self-updates, safe Windows core process termination (`tasklist`/`taskkill` without console windows), expanded Linux `riscv64` core download support, and full Linux/macOS/Windows release workflow builds + `SHA256SUMS.txt`.
+
+### Fixed
+
+- Force `dns.enable: true` with complete FakeIP/nameserver defaults (including safe IPv6 `fake-ip-range6`) when TUN mode is forced on, and install a no-op `resolvectl` wrapper before system paths when launching managed `mihomo` with TUN to prevent non-fatal exit failures.
+- Handle legacy `= cap+ep` `getcap` syntax, `/proc/self/status` `CapEff` inspection, best-effort `resolvectl flush-caches`, and non-Linux TUN setting toggling consistently.
+- Fixed `UpdateRuleProviders` with empty provider names failing to discover/update providers, prevented transient channel backpressure from aborting live WebSocket streams, restarted streams on log level changes, removed filesystem I/O from `ui/home.rs`, eliminated `cvt::tui` PTY hangs under test harnesses, and isolated live-controller tests onto per-test ports.
+
 ## [0.8.6] - 2026-10-06
 
 ### Added
@@ -932,7 +948,8 @@ input.
   not have passed, and the declared MSRV was three versions below what the
   dependency graph requires.
 
-[Unreleased]: https://github.com/retort-hubbub/clash-verge-tui/compare/v0.8.6...develop
+[Unreleased]: https://github.com/retort-hubbub/clash-verge-tui/compare/v0.9.0...develop
+[0.9.0]: https://github.com/retort-hubbub/clash-verge-tui/compare/v0.8.6...v0.9.0
 [0.8.6]: https://github.com/retort-hubbub/clash-verge-tui/compare/v0.8.5...v0.8.6
 [0.8.5]: https://github.com/retort-hubbub/clash-verge-tui/compare/v0.8.4...v0.8.5
 [0.8.4]: https://github.com/retort-hubbub/clash-verge-tui/compare/v0.8.3...v0.8.4

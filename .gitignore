@@ -18,3 +18,4 @@
 /.package-cache
 /.package-cache-mutate
 /registry/
+/dist/

@@ -63,9 +63,18 @@ left. The core proxy still follows its routing rules, and environment routing
 can be direct when no applicable proxy is configured.
 
 **The running core.** Select nodes, pin a selection, run latency and
-DNS tests, list and close connections, watch traffic and memory, follow the
-log stream, toggle rules, update rule providers, switch mode, and start, stop,
-restart, upgrade or garbage-collect the core itself.
+DNS tests, filter live connections and logs with multi-keyword queries (`-negation`,
+`host:`, `proc:`, `rule:`, `chain:`, `net:`, `level:`, `msg:`), test which routing
+rule and outbound chain a domain, URL, or IP hits (`t` in **Rules** or `cvt rules test`),
+list and close connections, watch traffic and memory, follow the log stream, toggle
+rules, update rule providers, switch mode, and start, stop, restart, upgrade or
+garbage-collect the core itself.
+
+Every table row, status notice, error popup, config preview, and screen summary can be
+copied directly (`C-y` on screens; `y`, `c`, `C-y`, or clicking `[y copy]` inside popups)
+via native Wayland/X11/macOS/Windows clipboards, `tmux load-buffer`, or OSC 52
+passthrough (`tmux`/`screen`). Visual presentation can be customised in **Settings** via
+`ui.theme` (`default`, `ocean`, `nord`, `gruvbox`, `catppuccin`, `high-contrast`).
 
 On **Proxies**, press `v` to cycle latency methods. CONNECT uses
 Mihomo's named-proxy URL test and measures the working proxy path. TCP opens a

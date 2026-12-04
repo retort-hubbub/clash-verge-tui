@@ -262,7 +262,7 @@ boolean. The validator reports the two shapes the core refuses:
 
 | Command | Effect |
 |---|---|
-| `list [--limit N]` | Live connections, most recent first. `--limit 0` means no limit. |
+| `list [--limit N] [--filter QUERY]` | Live connections, most recent first. `--limit 0` means no limit; `--filter` supports multi-keyword AND, `-negation`, and `host:`/`dst:`/`proc:`/`rule:`/`chain:`/`net:`/`id:` prefixes. |
 | `close <id>` / `close --all` | Close one connection, or every connection. |
 
 Exactly one of `<id>` and `--all` is required; passing both is a usage error.
@@ -277,9 +277,10 @@ Exactly one of `<id>` and `--all` is required; passing both is a usage error.
 | `toggle <index>` | Flip one rule's enabled state. The index is the core's own. |
 | `providers` | Rule providers, in name order. |
 | `update-providers [name]` | Refresh one provider, or every provider. |
+| `test <target> [--port PORT] [--src-ip IP] [--process NAME] [--network tcp\|udp] [--no-dns]` | Evaluate which rule and outbound chain a domain, URL, `host:port`, or IP hits, flagging opaque earlier `GEOIP`/`GEOSITE`/`.mrs` rules. |
 
 *JSON:* `cvt.rules.list.v1`, `cvt.rules.toggle.v1`, `cvt.rules.providers.v1`,
-`cvt.rules.update_providers.v1`.
+`cvt.rules.update_providers.v1`, `cvt.rules.test.v1`.
 
 ### `test`
 

@@ -11,25 +11,44 @@ permissions:
 jobs:
   upload-assets:
     name: build (${{ matrix.target }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
             build_tool: cargo
           - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
             build_tool: cross
           - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
             build_tool: cross
           - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
             build_tool: cross
           - target: armv7-unknown-linux-gnueabihf
+            os: ubuntu-latest
             build_tool: cross
           - target: riscv64gc-unknown-linux-gnu
+            os: ubuntu-latest
             build_tool: cross
           - target: i686-unknown-linux-gnu
+            os: ubuntu-latest
             build_tool: cross
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            build_tool: cargo
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            build_tool: cargo
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            build_tool: cargo
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
+            build_tool: cargo
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
@@ -50,7 +69,21 @@ jobs:
           target: ${{ matrix.target }}
           archive: $bin-$tag-$target
           tar: unix
+          zip: windows
           include: README.md,LICENSE
           build-tool: ${{ matrix.build_tool }}
           ref: ${{ github.ref }}
           token: ${{ secrets.GITHUB_TOKEN }}
+
+  checksums:
+    needs: upload-assets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate and upload SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p release-assets
+          gh release download "${{ github.ref_name }}" -R "${{ github.repository }}" -D release-assets
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          gh release upload "${{ github.ref_name }}" release-assets/SHA256SUMS.txt --clobber -R "${{ github.repository }}"

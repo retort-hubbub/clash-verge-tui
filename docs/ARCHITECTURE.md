@@ -19,7 +19,7 @@ Dependencies point toward `cvt-core`. Shared application operations belong in
 
 | Module | I/O | Responsibility |
 |---|---|---|
-| `model` | No | Configuration document, proxies, groups and rules |
+| `model` | No | Configuration document, proxies, groups, rules and `rule_matcher` evaluation engine |
 | `enhance::{path,merge,overlay,diff}` | No | Document edits, merging and structural differences |
 | `validate` | No | Whole-document diagnostics with stable codes |
 | `profile::item` | No | Profile types and options |

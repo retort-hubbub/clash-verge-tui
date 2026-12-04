@@ -42,7 +42,7 @@ fn a_typed_in_number_the_settings_refuse_is_refused_at_the_prompt() {
 fn setting_switches_toggle_and_choices_open_a_picker() {
     let mut a = loaded();
     goto(&mut a, Screen::Settings);
-    assert_eq!(a.settings_rows.len(), 27);
+    assert_eq!(a.settings_rows.len(), 28);
     a.settings_rows
         .select_by_key("ui.color".to_owned(), |row| row.key.to_owned());
     assert_eq!(press(&mut a, KeyCode::Enter), Vec::new());
@@ -163,4 +163,20 @@ fn the_settings_screen_keeps_its_place_when_a_value_changes() {
         "stream.logs",
         "rebuilding the rows must not move the cursor"
     );
+}
+
+#[test]
+fn switching_theme_preset_updates_app_theme_immediately() {
+    let mut a = loaded();
+    goto(&mut a, Screen::Settings);
+    a.settings_rows
+        .select_by_key("ui.theme".to_owned(), |row| row.key.to_owned());
+    let _ = press(&mut a, KeyCode::Enter);
+    assert!(matches!(a.overlay, Some(Overlay::Picker { .. })));
+    // Move from `default` to `ocean`.
+    let _ = press(&mut a, KeyCode::Down);
+    let _ = press(&mut a, KeyCode::Enter);
+    assert_eq!(a.settings.ui.theme, cvt_core::settings::ThemePreset::Ocean);
+    assert_eq!(a.theme.preset, cvt_core::settings::ThemePreset::Ocean);
+    assert!(a.settings_dirty);
 }

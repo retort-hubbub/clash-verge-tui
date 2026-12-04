@@ -22,25 +22,53 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, app: &App) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let lines = visible_lines(app, inner.width, inner.height);
+    let logs_area = if !app.logs.filter().is_empty() && inner.height >= 3 {
+        let filter_rect = Rect::new(inner.x, inner.y, inner.width, 1);
+        w::render_filter_bar(
+            frame,
+            filter_rect,
+            app,
+            app.logs.filtered().len(),
+            app.logs.len(),
+        );
+        Rect::new(
+            inner.x,
+            inner.y.saturating_add(1),
+            inner.width,
+            inner.height.saturating_sub(1),
+        )
+    } else {
+        inner
+    };
+
+    let lines = visible_lines(app, logs_area.width, logs_area.height);
     if lines.is_empty() {
         let text = if app.logs.is_empty() {
-            "no log lines yet — start the core, and check that stream.logs is on"
+            app.tr("no log lines yet — start the core, and check that stream.logs is on")
+                .to_owned()
         } else {
-            "no buffered line matches the filter"
+            format!(
+                "{}: \"{}\" — {}",
+                app.tr("no matches for filter"),
+                app.logs.filter(),
+                app.tr("press Esc to clear")
+            )
         };
         frame.render_widget(
-            Paragraph::new(app.tr(text))
-                .style(app.theme.key_label())
+            Paragraph::new(text)
+                .style(app.theme.text())
                 .wrap(Wrap { trim: true }),
-            inner,
+            logs_area,
         );
         return;
     }
     // The window already ends where following stopped, so the paragraph is
     // rendered as it is: nothing here may re-anchor it to the newest line.
     let rendered: Vec<Line<'static>> = lines.iter().map(|line| render_line(line, app)).collect();
-    frame.render_widget(Paragraph::new(rendered).wrap(Wrap { trim: false }), inner);
+    frame.render_widget(
+        Paragraph::new(rendered).wrap(Wrap { trim: false }),
+        logs_area,
+    );
 }
 
 fn visible_lines(app: &App, width: u16, height: u16) -> Vec<&crate::row::LogRow> {
@@ -73,7 +101,15 @@ fn visible_lines(app: &App, width: u16, height: u16) -> Vec<&crate::row::LogRow>
 /// Resolve the log line under the pointer using the same wrapping as the renderer.
 pub(crate) fn line_at(app: &App, column: u16, row: u16) -> Option<crate::row::LogRow> {
     let area = Rect::new(0, 1, app.viewport.0, app.viewport.1.saturating_sub(2));
-    let inner = area.inner(ratatui::layout::Margin::new(1, 1));
+    let mut inner = area.inner(ratatui::layout::Margin::new(1, 1));
+    if !app.logs.filter().is_empty() && inner.height >= 3 {
+        inner = Rect::new(
+            inner.x,
+            inner.y.saturating_add(1),
+            inner.width,
+            inner.height.saturating_sub(1),
+        );
+    }
     if !inner.contains(ratatui::layout::Position::new(column, row)) {
         return None;
     }
@@ -92,11 +128,19 @@ pub(crate) fn line_at(app: &App, column: u16, row: u16) -> Option<crate::row::Lo
 }
 
 fn render_line(line: &crate::row::LogRow, app: &App) -> Line<'static> {
-    Line::from(vec![
+    let keywords = crate::state::positive_keywords(app.logs.filter());
+    let mut spans = vec![
         Span::styled(format!("{} ", line.at), app.theme.dim()),
         Span::styled(format!("{:<7} ", line.level), app.theme.log(&line.level)),
-        Span::styled(line.message.clone(), app.theme.key_label()),
-    ])
+    ];
+    let msg_line = w::highlight_line(
+        &line.message,
+        &keywords,
+        app.theme.text(),
+        app.theme.match_highlight(),
+    );
+    spans.extend(msg_line.spans);
+    Line::from(spans)
 }
 
 /// The panel title: level, follow state, size and filter.

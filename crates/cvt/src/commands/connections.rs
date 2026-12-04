@@ -19,7 +19,7 @@ use crate::output::{self, Output, Report, Table};
 /// Whatever the operation failed with.
 pub async fn run(ctx: &Ctx, command: &ConnectionsCommand) -> Result<()> {
     match command {
-        ConnectionsCommand::List { limit } => list(ctx, *limit).await,
+        ConnectionsCommand::List { limit, filter } => list(ctx, *limit, filter.as_deref()).await,
         ConnectionsCommand::Close(args) => close(ctx, args).await,
     }
 }
@@ -79,6 +79,9 @@ pub struct ConnectionListReport {
     pub shown: usize,
     /// The limit that was applied, when one was.
     pub limit: Option<usize>,
+    /// Filter query applied, when one was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
     /// The connections themselves.
     pub connections: Vec<ConnectionRow>,
 }
@@ -90,6 +93,14 @@ impl Report for ConnectionListReport {
 
     fn render(&self, _out: Output) -> String {
         if self.connections.is_empty() {
+            if let Some(filter) = &self.filter {
+                return format!(
+                    "no live connections matching `{filter}` ({} total; {} up, {} down since the core started)",
+                    self.total,
+                    output::bytes(self.upload_total),
+                    output::bytes(self.download_total)
+                );
+            }
             return format!(
                 "no live connections ({} up, {} down since the core started)",
                 output::bytes(self.upload_total),
@@ -125,14 +136,21 @@ fn short_id(id: &str) -> String {
     id.split('-').next().unwrap_or(id).to_owned()
 }
 
-async fn list(ctx: &Ctx, limit: Option<usize>) -> Result<()> {
+async fn list(ctx: &Ctx, limit: Option<usize>, filter: Option<&str>) -> Result<()> {
     let client = ctx.client()?;
     let response: ConnectionsResponse = client.connections().await?;
     let all = response.items();
+    let matched: Vec<&Connection> = match filter.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(query) => all
+            .iter()
+            .filter(|conn| connection_matches_filter(conn, query))
+            .collect(),
+        None => all.iter().collect(),
+    };
     // `--limit 0` means "no limit", the same as not passing the flag.
     let shown = match limit {
-        None | Some(0) => all.len(),
-        Some(limit) => limit.min(all.len()),
+        None | Some(0) => matched.len(),
+        Some(limit) => limit.min(matched.len()),
     };
     let report = ConnectionListReport {
         download_total: response.download_total,
@@ -141,9 +159,57 @@ async fn list(ctx: &Ctx, limit: Option<usize>) -> Result<()> {
         total: all.len(),
         shown,
         limit,
-        connections: all.iter().take(shown).map(ConnectionRow::from).collect(),
+        filter: filter
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned),
+        connections: matched
+            .into_iter()
+            .take(shown)
+            .map(ConnectionRow::from)
+            .collect(),
     };
     ctx.out().emit(&report)
+}
+
+fn connection_matches_filter(connection: &Connection, query: &str) -> bool {
+    let meta = connection.meta();
+    let destination = if meta.host.is_empty() {
+        format!("{}:{}", meta.destination_ip, meta.destination_port)
+    } else if meta.destination_port.is_empty() {
+        meta.host.clone()
+    } else {
+        format!("{}:{}", meta.host, meta.destination_port)
+    };
+    let chain = connection.chains.join(" > ");
+    let rule = if connection.rule_payload.is_empty() {
+        connection.rule.clone()
+    } else {
+        format!("{},{}", connection.rule, connection.rule_payload)
+    };
+    cvt_tui::state::matches_query(
+        query,
+        &[
+            &destination,
+            &meta.process,
+            &rule,
+            &chain,
+            &meta.network,
+            &connection.id,
+        ],
+        &[
+            ("host", &destination),
+            ("dst", &destination),
+            ("proc", &meta.process),
+            ("process", &meta.process),
+            ("rule", &rule),
+            ("chain", &chain),
+            ("chains", &chain),
+            ("net", &meta.network),
+            ("network", &meta.network),
+            ("id", &connection.id),
+        ],
+    )
 }
 
 /// The result of `connections close`.
@@ -237,6 +303,7 @@ mod tests {
             total: 1,
             shown: 1,
             limit: Some(20),
+            filter: None,
             connections: vec![row],
         };
         let text = report.render(Output::new(false, 0, false));
@@ -263,6 +330,7 @@ mod tests {
             total: 0,
             shown: 0,
             limit: None,
+            filter: None,
             connections: Vec::new(),
         };
         assert!(
@@ -270,6 +338,17 @@ mod tests {
                 .render(Output::new(false, 0, false))
                 .contains("no live connections")
         );
+    }
+
+    #[test]
+    fn connection_filter_supports_prefix_negation_and_multi_keyword() {
+        let conn = connection();
+        assert!(connection_matches_filter(&conn, "host:example.com net:tcp"));
+        assert!(!connection_matches_filter(&conn, "example.com -tcp"));
+        assert!(connection_matches_filter(
+            &conn,
+            "chain:JP rule:reject -udp"
+        ));
     }
 
     #[test]

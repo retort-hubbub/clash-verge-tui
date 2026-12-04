@@ -97,3 +97,104 @@ fn a_prompt_can_be_cleared_and_home_and_end_move_the_caret() {
     assert!(value.is_empty());
     assert_eq!(*cursor, 0);
 }
+
+#[test]
+fn preview_and_message_modals_copy_without_closing_and_respect_mouse_hit_zones() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+    let mut app = loaded();
+    app.viewport = (100, 30);
+    app.overlay = Some(Overlay::Preview {
+        title: "rule test".to_owned(),
+        lines: vec!["line one".to_owned(), "line two".to_owned()],
+        scroll: 0,
+    });
+
+    assert_eq!(
+        press(&mut app, KeyCode::Char('y')),
+        vec![Effect::CopyText {
+            text: "line one\nline two".to_owned(),
+        }]
+    );
+    assert!(app.overlay_copied);
+    assert!(matches!(app.overlay, Some(Overlay::Preview { .. })));
+
+    // Scrolling resets overlay_copied; pressing 'c' copies again without closing.
+    let _ = press(&mut app, KeyCode::Char('j'));
+    assert_eq!(
+        press(&mut app, KeyCode::Char('c')),
+        vec![Effect::CopyText {
+            text: "line one\nline two".to_owned(),
+        }]
+    );
+    assert!(app.overlay.is_some());
+
+    // Clicking inside body does NOT close the modal.
+    let _ = app.on_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 50,
+        row: 15,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert!(app.overlay.is_some(), "body click must keep modal open");
+
+    // Clicking outside closes the modal.
+    let _ = app.on_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 0,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert!(app.overlay.is_none());
+    assert!(!app.overlay_copied);
+
+    // Message modal also copies title + body cleanly on Ctrl+Y without dismissing.
+    app.overlay = Some(Overlay::Message {
+        title: "error".to_owned(),
+        text: "permission denied".to_owned(),
+        kind: StatusKind::Error,
+        scroll: 0,
+    });
+    let eff = app.on_event(Event::Key(KeyEvent::new(
+        KeyCode::Char('y'),
+        KeyModifiers::CONTROL,
+    )));
+    assert_eq!(
+        eff,
+        vec![Effect::CopyText {
+            text: "error\n\npermission denied".to_owned(),
+        }]
+    );
+    assert!(app.overlay_copied);
+    assert!(app.overlay.is_some());
+}
+
+#[test]
+fn direct_copy_across_screens_never_opens_a_preview_popup() {
+    let mut app = loaded();
+    goto(&mut app, Screen::Home);
+    let eff = app.on_event(Event::Key(KeyEvent::new(
+        KeyCode::Char('y'),
+        KeyModifiers::CONTROL,
+    )));
+    assert!(matches!(eff.as_slice(), [Effect::CopyText { .. }]));
+    assert!(app.overlay.is_none());
+
+    goto(&mut app, Screen::Logs);
+    let _ = app.on_event(Event::Data(Data::Log(LogRow {
+        at: "10:00:00".to_owned(),
+        level: "info".to_owned(),
+        message: "started core".to_owned(),
+    })));
+    let eff = app.on_event(Event::Key(KeyEvent::new(
+        KeyCode::Char('y'),
+        KeyModifiers::CONTROL,
+    )));
+    assert_eq!(
+        eff,
+        vec![Effect::CopyText {
+            text: "10:00:00 info started core".to_owned(),
+        }]
+    );
+    assert!(app.overlay.is_none());
+}

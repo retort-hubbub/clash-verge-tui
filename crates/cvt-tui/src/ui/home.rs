@@ -32,27 +32,25 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, app: &App) {
 
 /// Where the core is, which binary it is, and where the data lives.
 fn status(frame: &mut Frame<'_>, area: Rect, app: &App) {
-    let paths = cvt_core::AppPaths::new(&app.home);
-    let binary = cvt_core::mihomo::supervisor::Supervisor::new(paths.clone()).locate_with(
-        app.settings.core.binary.as_deref(),
-        app.settings.core.use_managed,
-    );
-    let managed = paths.core_dir().join(if cfg!(windows) {
-        "mihomo.exe"
-    } else {
-        "mihomo"
-    });
-    let core_type = if binary
-        .and_then(|path| std::fs::canonicalize(path).ok())
-        .zip(std::fs::canonicalize(managed).ok())
-        .is_some_and(|(actual, managed)| actual == managed)
-    {
+    let core_type = if app.core_managed.unwrap_or(app.settings.core.use_managed) {
         app.tr("managed")
     } else {
         app.tr("local")
     };
+    let state_glyph = match app.core {
+        cvt_core::mihomo::supervisor::CoreStatus::Running { .. } => "● ",
+        cvt_core::mihomo::supervisor::CoreStatus::Stopped => "○ ",
+        cvt_core::mihomo::supervisor::CoreStatus::NotInstalled
+        | cvt_core::mihomo::supervisor::CoreStatus::StalePid { .. } => "▲ ",
+    };
     let rows = [
-        ("state", crate::i18n::core_status(app.language(), &app.core)),
+        (
+            "state",
+            format!(
+                "{state_glyph}{}",
+                crate::i18n::core_status(app.language(), &app.core)
+            ),
+        ),
         (
             "mode",
             app.core_mode.as_deref().map_or_else(
@@ -309,7 +307,7 @@ fn attention(frame: &mut Frame<'_>, area: Rect, app: &App) {
             Span::styled(app.tr("no mihomo binary "), app.theme.error()),
             Span::styled(
                 app.tr("— press U to install a managed core, or set local path in Settings"),
-                app.theme.key_label(),
+                app.theme.text(),
             ),
         ])),
         cvt_core::mihomo::supervisor::CoreStatus::StalePid { pid } => lines.push(Line::from(vec![
@@ -317,12 +315,12 @@ fn attention(frame: &mut Frame<'_>, area: Rect, app: &App) {
                 format!("pid {pid} was recorded but does not answer "),
                 app.theme.warn(),
             ),
-            Span::styled(app.tr("— start the core again"), app.theme.key_label()),
+            Span::styled(app.tr("— start the core again"), app.theme.text()),
         ])),
         cvt_core::mihomo::supervisor::CoreStatus::Running { .. } => {}
         cvt_core::mihomo::supervisor::CoreStatus::Stopped => lines.push(Line::from(vec![
             Span::styled(app.tr("the core is not running "), app.theme.warn()),
-            Span::styled(app.tr("— press s to start it"), app.theme.key_label()),
+            Span::styled(app.tr("— press s to start it"), app.theme.text()),
         ])),
     }
     if app.profiles.total() == 0 {
@@ -330,7 +328,7 @@ fn attention(frame: &mut Frame<'_>, area: Rect, app: &App) {
             Span::styled(app.tr("no profiles yet "), app.theme.warn()),
             Span::styled(
                 app.tr("— press 2, then a, to add a subscription"),
-                app.theme.key_label(),
+                app.theme.text(),
             ),
         ]));
     }
@@ -340,10 +338,7 @@ fn attention(frame: &mut Frame<'_>, area: Rect, app: &App) {
                 app.tr("every live stream is switched off "),
                 app.theme.warn(),
             ),
-            Span::styled(
-                app.tr("— the dashboard will stay empty"),
-                app.theme.key_label(),
-            ),
+            Span::styled(app.tr("— the dashboard will stay empty"), app.theme.text()),
         ]));
     }
     if app.settings.ui.show_footer && app.current_status().is_none() && lines.is_empty() {

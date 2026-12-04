@@ -27,8 +27,8 @@ pub mod ui;
 
 pub use action::{Action, Screen};
 pub use app::{
-    App, ConnectionSort, Data, Done, Effect, Event, Overlay, Preview, PromptKind, SettingKind,
-    SettingRow, Status, StatusKind,
+    App, ConnectionSort, Data, Done, Effect, Event, Overlay, Preview, PromptKind, RuleTestSummary,
+    SettingKind, SettingRow, Status, StatusKind,
 };
 pub use keys::{Binding, Context, Keymap};
 pub use row::{

@@ -114,14 +114,20 @@ fn columns(width: u16, app: &App) -> (Vec<usize>, Vec<Constraint>) {
 
 fn row(connection: &ConnectionRow, app: &App, columns: &[usize]) -> Row<'static> {
     let values = values(connection, app);
+    let keywords = crate::state::positive_keywords(app.connections.filter());
+    let hi = app.theme.match_highlight();
     Row::new(columns.iter().map(|&index| {
         let style = match index {
             5 => app.theme.traffic(),
             3 | 6 => app.theme.info(),
             1 | 4 | 7 => app.theme.dim(),
-            _ => app.theme.key_label(),
+            _ => app.theme.text(),
         };
-        Cell::from(values[index].clone()).style(style)
+        if !keywords.is_empty() && matches!(index, 0..=4) {
+            Cell::from(w::highlight_line(&values[index], &keywords, style, hi)).style(style)
+        } else {
+            Cell::from(values[index].clone()).style(style)
+        }
     }))
 }
 

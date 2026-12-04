@@ -151,7 +151,7 @@ fn columns(entries: &[HelpEntry], app: &App, width: u16) -> Vec<Vec<HelpRow>> {
         let row = Row::new(vec![
             Cell::from(entry.keys.clone()).style(app.theme.key_hint()),
             Cell::from(entry.context.clone()).style(app.theme.dim()),
-            Cell::from(entry.action.clone()).style(app.theme.key_label()),
+            Cell::from(entry.action.clone()).style(app.theme.text()),
         ]);
         match sections.last_mut() {
             Some((group, rows)) if group == &entry.group => rows.push((Some(index), row)),

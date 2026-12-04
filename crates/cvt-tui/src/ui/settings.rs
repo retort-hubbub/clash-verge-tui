@@ -20,10 +20,10 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, app: &App) {
                 SettingKind::Bool => theme.emphasis(),
                 SettingKind::Number { .. } => theme.info(),
                 SettingKind::Choice { .. } => theme.warn(),
-                SettingKind::Text => theme.key_label(),
+                SettingKind::Text => theme.text(),
             };
             Row::new(vec![
-                Cell::from(setting.label).style(theme.key_label()),
+                Cell::from(setting.label).style(theme.text()),
                 Cell::from(setting.value.clone()).style(value_style),
             ])
         })

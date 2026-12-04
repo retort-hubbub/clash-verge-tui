@@ -1,9 +1,11 @@
 //! Shared widgets with semantic theme styles and empty-list messages.
 
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Flex, Layout, Margin, Position, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Paragraph, Row, Table as TableWidget, TableState, Wrap};
+use unicode_width::UnicodeWidthStr as _;
 
 use crate::action::Screen;
 use crate::app::{App, StatusKind};
@@ -18,9 +20,9 @@ use crate::theme::Theme;
 pub fn panel(title: impl Into<Line<'static>>, theme: Theme) -> Block<'static> {
     Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(theme.dim())
+        .border_style(theme.border())
         .title(title.into())
-        .title_style(theme.emphasis())
+        .title_style(theme.header())
 }
 
 /// A bordered panel with no title.
@@ -28,7 +30,7 @@ pub fn panel(title: impl Into<Line<'static>>, theme: Theme) -> Block<'static> {
 pub fn empty_panel(theme: Theme) -> Block<'static> {
     Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(theme.dim())
+        .border_style(theme.border())
 }
 
 /// The rows a table currently shows, with the filter applied.
@@ -95,6 +97,174 @@ pub fn list(frame: &mut Frame<'_>, area: Rect, app: &App, spec: ListSpec) {
     list_with_spacing(frame, area, app, spec, 1);
 }
 
+/// Which interactive region of the inline filter bar was clicked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FilterBarHit {
+    /// Edit the filter text (opens Search prompt).
+    Edit,
+    /// Clear the active filter.
+    Clear,
+}
+
+/// Geometry of the 1-row inline filter bar on screens with an active filter, if shown.
+#[must_use]
+pub(crate) fn filter_bar_area(app: &App) -> Option<Rect> {
+    let filter = app.active_filter();
+    if filter.is_empty() {
+        return None;
+    }
+    let content = Rect::new(0, 1, app.viewport.0, app.viewport.1.saturating_sub(2));
+    match app.screen {
+        Screen::Home | Screen::Help => None,
+        Screen::Logs => {
+            let inner = empty_panel(app.theme).inner(content);
+            (inner.height >= 3 && inner.width > 0).then_some(Rect::new(
+                inner.x,
+                inner.y,
+                inner.width,
+                1,
+            ))
+        }
+        screen => {
+            let (list, _) = super::list_and_detail_for(content, screen);
+            let inner = empty_panel(app.theme).inner(list);
+            (inner.height >= 4 && inner.width > 0).then_some(Rect::new(
+                inner.x,
+                inner.y,
+                inner.width,
+                1,
+            ))
+        }
+    }
+}
+
+/// Hit-test a mouse click against the inline filter bar.
+#[must_use]
+pub(crate) fn filter_bar_hit(app: &App, column: u16, row: u16) -> Option<FilterBarHit> {
+    let area = filter_bar_area(app)?;
+    if !area.contains(Position::new(column, row)) {
+        return None;
+    }
+    let clear_text = app.tr("Esc clear");
+    let clear_badge = format!("[{clear_text}]");
+    let clear_width = u16::try_from(clear_badge.width()).unwrap_or(u16::MAX);
+    let clear_start = area.right().saturating_sub(clear_width.saturating_add(1));
+    if column >= clear_start {
+        Some(FilterBarHit::Clear)
+    } else {
+        Some(FilterBarHit::Edit)
+    }
+}
+
+/// Render the 1-row inline filter bar (`filter: <q> (shown/total)  [/ edit] [Esc clear]`).
+pub(crate) fn render_filter_bar(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    app: &App,
+    shown: usize,
+    total: usize,
+) {
+    if area.is_empty() {
+        return;
+    }
+    let filter = app.active_filter();
+    let left_prefix = format!("{}: ", app.tr("filter"));
+    let counts = format!(" ({shown}/{total})");
+    let edit_badge = format!("[{}]", app.tr("/ edit"));
+    let clear_badge = format!("[{}]", app.tr("Esc clear"));
+
+    let left_used = left_prefix.width()
+        + filter.width()
+        + counts.width()
+        + 1
+        + edit_badge.width()
+        + 1
+        + clear_badge.width()
+        + 1;
+    let gap = usize::from(area.width).saturating_sub(left_used);
+
+    let line = Line::from(vec![
+        Span::styled(left_prefix, app.theme.dim()),
+        Span::styled(filter, app.theme.emphasis()),
+        Span::styled(counts, app.theme.dim()),
+        Span::raw(" ".repeat(gap.max(1))),
+        Span::styled(edit_badge, app.theme.info()),
+        Span::raw(" "),
+        Span::styled(clear_badge, app.theme.warn()),
+    ]);
+    frame.render_widget(Paragraph::new(line), area);
+}
+
+/// Highlight positive search keywords inside `text` without splitting UTF-8 characters.
+#[must_use]
+pub(crate) fn highlight_line(
+    text: &str,
+    keywords: &[String],
+    base: Style,
+    hi: Style,
+) -> Line<'static> {
+    let kws: Vec<String> = keywords
+        .iter()
+        .filter(|k| !k.is_empty())
+        .map(|k| k.to_lowercase())
+        .collect();
+    if kws.is_empty() || text.is_empty() {
+        return Line::from(Span::styled(text.to_owned(), base));
+    }
+
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut plain_start = 0usize;
+    let mut cursor = 0usize;
+    while cursor < text.len() {
+        let rest = &text[cursor..];
+        let matched = kws.iter().filter_map(|kw| match_prefix_len(rest, kw)).max();
+        if let Some(len) = matched {
+            if plain_start < cursor {
+                spans.push(Span::styled(text[plain_start..cursor].to_owned(), base));
+            }
+            spans.push(Span::styled(text[cursor..cursor + len].to_owned(), hi));
+            cursor += len;
+            plain_start = cursor;
+        } else if let Some(ch) = rest.chars().next() {
+            cursor += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if plain_start < text.len() {
+        spans.push(Span::styled(text[plain_start..].to_owned(), base));
+    }
+    Line::from(spans)
+}
+
+fn match_prefix_len(slice: &str, keyword_lower: &str) -> Option<usize> {
+    let kw_chars = keyword_lower.chars().count();
+    if kw_chars == 0 {
+        return None;
+    }
+    let mut byte_end = 0usize;
+    let mut taken = 0usize;
+    for (off, ch) in slice.char_indices() {
+        if taken == kw_chars {
+            byte_end = off;
+            break;
+        }
+        taken += 1;
+        byte_end = off + ch.len_utf8();
+    }
+    if taken < kw_chars {
+        return None;
+    }
+    let candidate = &slice[..byte_end];
+    if candidate.is_ascii() && keyword_lower.is_ascii() {
+        candidate
+            .eq_ignore_ascii_case(keyword_lower)
+            .then_some(byte_end)
+    } else {
+        (candidate.to_lowercase() == keyword_lower).then_some(byte_end)
+    }
+}
+
 /// Draw a table with a page-specific gap between columns.
 pub fn list_with_spacing(
     frame: &mut Frame<'_>,
@@ -103,24 +273,81 @@ pub fn list_with_spacing(
     spec: ListSpec,
     spacing: u16,
 ) {
-    if spec.rows.is_empty() {
+    let filter = app.active_filter();
+    if spec.rows.is_empty() && filter.is_empty() {
         message(frame, area, app.theme, app.tr(&spec.empty));
         return;
     }
     // The filter is reported here rather than by each screen: a list that is
     // hiding rows without saying so looks like a list that lost them.
-    let filter = app.active_filter();
+    let row_count = spec.rows.len();
+    let pos_suffix = spec
+        .state
+        .selected()
+        .filter(|&sel| row_count > 0 && sel < row_count)
+        .map_or_else(String::new, |sel| format!("[{}/{row_count}] ", sel + 1));
     let title = if filter.is_empty() {
-        spec.title
+        format!("{}{pos_suffix}", spec.title)
     } else {
-        format!("{}· {}: {filter} ", spec.title, app.tr("filter"))
+        format!(
+            "{}{}· {}: {filter} ",
+            spec.title,
+            pos_suffix,
+            app.tr("filter")
+        )
     };
+    let block = panel(Line::from(title), app.theme);
+    let inner = block.inner(area);
+    let has_filter_bar = !filter.is_empty() && inner.height >= 4;
+
+    if has_filter_bar {
+        frame.render_widget(block, area);
+        let filter_rect = Rect::new(inner.x, inner.y, inner.width, 1);
+        let body_rect = Rect::new(
+            inner.x,
+            inner.y.saturating_add(1),
+            inner.width,
+            inner.height.saturating_sub(1),
+        );
+        let (shown, total) = app.filter_counts();
+        render_filter_bar(frame, filter_rect, app, shown, total);
+        if spec.rows.is_empty() {
+            let prompt = format!(
+                "{}: \"{filter}\" — {}",
+                app.tr("no matches for filter"),
+                app.tr("press Esc to clear")
+            );
+            let paragraph = Paragraph::new(prompt)
+                .style(app.theme.text())
+                .alignment(Alignment::Center)
+                .wrap(Wrap { trim: true });
+            frame.render_widget(paragraph, body_rect.inner(Margin::new(1, 1)));
+            return;
+        }
+        let table = TableWidget::new(spec.rows, spec.widths)
+            .header(
+                Row::new(spec.header.into_iter().map(|heading| app.tr(heading)))
+                    .style(app.theme.header()),
+            )
+            .column_spacing(spacing)
+            .row_highlight_style(app.theme.selection())
+            .highlight_symbol("");
+        let mut state = spec.state;
+        frame.render_stateful_widget(table, body_rect, &mut state);
+        return;
+    }
+
+    if spec.rows.is_empty() {
+        message(frame, area, app.theme, app.tr(&spec.empty));
+        return;
+    }
+
     let table = TableWidget::new(spec.rows, spec.widths)
         .header(
             Row::new(spec.header.into_iter().map(|heading| app.tr(heading)))
-                .style(app.theme.emphasis()),
+                .style(app.theme.header()),
         )
-        .block(panel(Line::from(title), app.theme))
+        .block(block)
         .column_spacing(spacing)
         .row_highlight_style(app.theme.selection())
         .highlight_symbol("");
@@ -131,7 +358,7 @@ pub fn list_with_spacing(
 /// A centred message, used for every empty state.
 pub fn message(frame: &mut Frame<'_>, area: Rect, theme: Theme, text: &str) {
     let paragraph = Paragraph::new(text)
-        .style(theme.key_label())
+        .style(theme.muted())
         .alignment(Alignment::Center)
         .wrap(Wrap { trim: true })
         .block(empty_panel(theme));
@@ -146,7 +373,7 @@ pub fn details(frame: &mut Frame<'_>, area: Rect, app: &App, title: &str, rows: 
         .map(|(label, value)| {
             Line::from(vec![
                 Span::styled(format!("{}: ", app.tr(label)), theme.dim()),
-                Span::styled(value.clone(), theme.key_label()),
+                Span::styled(value.clone(), theme.text()),
             ])
         })
         .collect();
@@ -167,6 +394,9 @@ pub fn core_summary(app: &App) -> String {
     let mut parts = vec![crate::i18n::core_status(app.language(), &app.core)];
     if let Some(mode) = &app.core_mode {
         parts.push(format!("{}: {}", app.tr("mode"), app.tr(mode)));
+    }
+    if app.settings.core.tun_enabled == Some(true) {
+        parts.push("TUN".to_owned());
     }
     if let Some(live) = &app.metrics.latest {
         parts.push(format!(

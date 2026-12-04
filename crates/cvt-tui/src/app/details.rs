@@ -7,8 +7,16 @@ use super::{App, Effect, Overlay, StatusKind};
 
 impl App {
     pub(super) fn copy_selection(&mut self) -> Vec<Effect> {
+        let had_overlay = self.overlay.is_some();
         let text = match &self.overlay {
-            Some(Overlay::Message { text, .. }) => Some(text.clone()),
+            Some(Overlay::Message { title, text, .. }) => {
+                let translated = self.tr(title);
+                if translated.is_empty() {
+                    Some(text.clone())
+                } else {
+                    Some(format!("{translated}\n\n{text}"))
+                }
+            }
             Some(Overlay::Preview { lines, .. }) => Some(lines.join("\n")),
             Some(Overlay::Prompt { value, .. }) => Some(value.clone()),
             Some(Overlay::Confirm { question, .. }) => Some(self.tr(question).to_owned()),
@@ -35,20 +43,41 @@ impl App {
                             name: row.name.clone(),
                         }];
                     }
-                    self.inspect_selection();
-                    return self.copy_open_details();
+                    self.formatted_selection_details()
                 }
-                Screen::Settings => self
-                    .settings_rows
-                    .selected_item()
-                    .map(|row| row.editable.clone()),
-                _ => {
-                    self.inspect_selection();
-                    return self.copy_open_details();
+                Screen::Settings => self.settings_rows.selected_item().map(|row| {
+                    if row.editable.is_empty() {
+                        row.value.clone()
+                    } else {
+                        row.editable.clone()
+                    }
+                }),
+                Screen::Home => Some(self.home_detail_lines().join("\n")),
+                Screen::Logs => {
+                    let filtered = self.logs.filtered();
+                    if filtered.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            filtered
+                                .into_iter()
+                                .map(|line| format!("{} {} {}", line.at, line.level, line.message))
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        )
+                    }
+                }
+                Screen::Help => self.help_entry_lines().map(|lines| lines.join("\n")),
+                Screen::Connections | Screen::Rules | Screen::Tests => {
+                    self.formatted_selection_details()
                 }
             },
         };
         if let Some(text) = text.filter(|text| !text.is_empty()) {
+            if had_overlay {
+                self.overlay_copied = true;
+                self.set_status(StatusKind::Info, self.tr("copied to clipboard").to_owned());
+            }
             vec![Effect::CopyText { text }]
         } else {
             self.set_status(StatusKind::Info, self.tr("nothing to copy").to_owned());
@@ -56,25 +85,33 @@ impl App {
         }
     }
 
-    fn copy_open_details(&mut self) -> Vec<Effect> {
-        if let Some(Overlay::Preview { .. } | Overlay::Message { .. }) = self.overlay {
-            self.copy_selection()
-        } else {
-            self.set_status(StatusKind::Info, self.tr("nothing to copy").to_owned());
-            Vec::new()
-        }
+    fn formatted_selection_details(&self) -> Option<String> {
+        let fields = self.selection_fields()?;
+        let lines: Vec<String> = fields
+            .into_iter()
+            .map(|(label, value)| format!("{}: {value}", self.tr(label)))
+            .collect();
+        Some(lines.join("\n"))
     }
 
-    pub(super) fn show_help_entry(&mut self) {
-        if let Some(entry) = crate::ui::help::entries(self).get(self.help_selected) {
-            self.overlay = Some(Overlay::Preview {
-                title: "key reference".to_owned(),
-                lines: vec![
+    fn help_entry_lines(&self) -> Option<Vec<String>> {
+        crate::ui::help::entries(self)
+            .get(self.help_selected)
+            .map(|entry| {
+                vec![
                     format!("{} · {}", entry.group, entry.action),
                     format!("{} · {}", entry.keys, entry.context),
                     String::new(),
                     entry.description.clone(),
-                ],
+                ]
+            })
+    }
+
+    pub(super) fn show_help_entry(&mut self) {
+        if let Some(lines) = self.help_entry_lines() {
+            self.overlay = Some(Overlay::Preview {
+                title: "key reference".to_owned(),
+                lines,
                 scroll: 0,
             });
         }
@@ -93,7 +130,23 @@ impl App {
             self.show_help_entry();
             return;
         }
-        let fields: Option<Vec<(&str, String)>> = match self.screen {
+        if let Some(fields) = self.selection_fields() {
+            let lines = fields
+                .into_iter()
+                .map(|(label, value)| format!("{}: {value}", self.tr(label)))
+                .collect();
+            self.overlay = Some(Overlay::Preview {
+                title: "full details".to_owned(),
+                lines,
+                scroll: 0,
+            });
+        } else {
+            self.set_status(StatusKind::Info, "no selected row to inspect");
+        }
+    }
+
+    fn selection_fields(&self) -> Option<Vec<(&str, String)>> {
+        match self.screen {
             Screen::Profiles => self.profiles.selected_item().map(|row| {
                 let mut fields = vec![
                     ("name", row.name.clone()),
@@ -184,31 +237,10 @@ impl App {
                 ]
             }),
             Screen::Home | Screen::Logs | Screen::Help => None,
-        };
-        if let Some(fields) = fields {
-            let lines = fields
-                .into_iter()
-                .map(|(label, value)| format!("{}: {value}", self.tr(label)))
-                .collect();
-            self.overlay = Some(Overlay::Preview {
-                title: "full details".to_owned(),
-                lines,
-                scroll: 0,
-            });
-        } else {
-            self.set_status(StatusKind::Info, "no selected row to inspect");
         }
     }
 
-    pub(super) fn inspect_core_summary(&mut self) {
-        self.overlay = Some(Overlay::Preview {
-            title: "core".to_owned(),
-            lines: vec![crate::ui::widgets::core_summary(self)],
-            scroll: 0,
-        });
-    }
-
-    pub(super) fn inspect_home(&mut self) {
+    fn home_detail_lines(&self) -> Vec<String> {
         let mut lines = vec![
             format!(
                 "{}: {}",
@@ -231,6 +263,9 @@ impl App {
             ),
             format!("{}: {}", self.tr("data directory"), self.home.display()),
         ];
+        if let Some(controller) = &self.settings.core.external_controller {
+            lines.push(format!("{}: {controller}", self.tr("controller")));
+        }
         if let Some(ip) = &self.ip_info {
             lines.extend([
                 format!("IP: {}", ip.ip),
@@ -241,9 +276,24 @@ impl App {
         if let Some(error) = &self.ip_error {
             lines.push(format!("IP: {error}"));
         }
+        if let Some(last) = self.last_status() {
+            lines.push(format!("{}: {}", self.tr("last status"), last.text));
+        }
+        lines
+    }
+
+    pub(super) fn inspect_core_summary(&mut self) {
+        self.overlay = Some(Overlay::Preview {
+            title: "core".to_owned(),
+            lines: vec![crate::ui::widgets::core_summary(self)],
+            scroll: 0,
+        });
+    }
+
+    pub(super) fn inspect_home(&mut self) {
         self.overlay = Some(Overlay::Preview {
             title: "full details".to_owned(),
-            lines,
+            lines: self.home_detail_lines(),
             scroll: 0,
         });
     }

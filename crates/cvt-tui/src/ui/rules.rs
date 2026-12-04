@@ -55,18 +55,34 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, app: &App) {
 
 fn row(rule: &RuleRow, app: &App) -> Row<'static> {
     let theme = app.theme;
+    let is_last_match = app
+        .last_rule_test
+        .as_ref()
+        .and_then(|summary| summary.matched_index)
+        .is_some_and(|idx| idx == rule.index as usize);
     let style = if rule.disabled {
         theme.disabled()
+    } else if is_last_match {
+        theme.ok()
     } else {
-        theme.key_label()
+        theme.text()
     };
     let hits = if rule.looks_dead(DEAD_AFTER) {
         Cell::from(rule.hits_label()).style(theme.warn())
     } else {
         Cell::from(rule.hits_label()).style(theme.dim())
     };
+    let index_label = if is_last_match {
+        format!("▶ {}", rule.index)
+    } else {
+        rule.index.to_string()
+    };
     Row::new(vec![
-        Cell::from(rule.index.to_string()).style(theme.dim()),
+        Cell::from(index_label).style(if is_last_match {
+            theme.ok()
+        } else {
+            theme.dim()
+        }),
         Cell::from(rule.kind.clone()).style(theme.emphasis()),
         Cell::from(rule.payload.clone()).style(style),
         Cell::from(rule.policy.clone()).style(style),
@@ -126,5 +142,23 @@ fn detail(frame: &mut Frame<'_>, area: Rect, app: &App) {
             format!("{}: {}", providers.len(), providers.join(", "))
         },
     ));
+    if let Some(test) = &app.last_rule_test {
+        let summary = match (&test.policy, test.opaque_before_count) {
+            (Some(policy), 0) if test.outbound_chain.is_empty() => {
+                format!("{} → {policy}", test.target)
+            }
+            (Some(_), 0) => format!("{} → {}", test.target, test.outbound_chain.join(" → ")),
+            (Some(policy), opaque) => {
+                let tail = if test.outbound_chain.is_empty() {
+                    policy.clone()
+                } else {
+                    test.outbound_chain.join(" → ")
+                };
+                format!("{} → {tail} (+{opaque} Geo/opaque)", test.target)
+            }
+            (None, _) => format!("{}: {}", app.tr("no rule matched"), test.target),
+        };
+        rows.push(("last test", summary));
+    }
     w::details(frame, area, app, " selected rule ", &rows);
 }

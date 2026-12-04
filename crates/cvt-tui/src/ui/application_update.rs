@@ -60,7 +60,7 @@ pub(super) fn render(frame: &mut Frame<'_>, area: Rect, app: &App, selected: usi
         let style = if selected == index {
             app.theme.selection()
         } else {
-            app.theme.key_label()
+            app.theme.text()
         };
         let label = format!(
             "{} {}",

@@ -230,3 +230,67 @@ fn home_refresh_and_lookup_failure_have_visible_state() {
             .contains("service unavailable")
     );
 }
+
+#[test]
+fn pressing_t_on_rules_tests_target_selects_match_and_opens_preview() {
+    let mut app = loaded();
+    goto(&mut app, Screen::Rules);
+    let _ = app.on_event(Event::Data(Data::Rules(vec![
+        RuleRow {
+            index: 0,
+            kind: "Domain".to_owned(),
+            payload: "other.org".to_owned(),
+            policy: "DIRECT".to_owned(),
+            disabled: false,
+            hits: 0,
+            misses: 0,
+            raw: "DOMAIN,other.org,DIRECT".to_owned(),
+        },
+        RuleRow {
+            index: 1,
+            kind: "DomainSuffix".to_owned(),
+            payload: "example.com".to_owned(),
+            policy: "PROXY".to_owned(),
+            disabled: false,
+            hits: 0,
+            misses: 0,
+            raw: "DOMAIN-SUFFIX,example.com,PROXY".to_owned(),
+        },
+    ])));
+
+    assert_eq!(press(&mut app, KeyCode::Char('t')), Vec::new());
+    assert!(matches!(
+        app.overlay,
+        Some(Overlay::Prompt {
+            kind: PromptKind::RuleTest,
+            ..
+        })
+    ));
+
+    typed(&mut app, "api.example.com");
+    assert_eq!(
+        press(&mut app, KeyCode::Enter),
+        vec![Effect::TestRule {
+            target: "api.example.com".to_owned(),
+        }]
+    );
+
+    let _ = app.on_event(Event::Data(Data::RuleTestResult(Box::new(
+        RuleTestSummary {
+            target: "api.example.com".to_owned(),
+            matched_index: Some(1),
+            matched_rule: Some("DOMAIN-SUFFIX,example.com,PROXY".to_owned()),
+            policy: Some("PROXY".to_owned()),
+            outbound_chain: vec!["PROXY".to_owned(), "node-a".to_owned()],
+            opaque_before_count: 0,
+            detail_lines: vec![
+                "Target: api.example.com".to_owned(),
+                "Matched rule: #1 DOMAIN-SUFFIX,example.com,PROXY".to_owned(),
+            ],
+        },
+    ))));
+
+    assert_eq!(app.rules.selected_item().map(|r| r.index), Some(1));
+    assert!(app.last_rule_test.is_some());
+    assert!(matches!(app.overlay, Some(Overlay::Preview { .. })));
+}

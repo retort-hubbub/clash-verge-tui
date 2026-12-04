@@ -257,6 +257,7 @@ impl Keymap {
             Binding::new(K::Char(' '), none, A::ToggleRule, C::Rules, "Space"),
             Binding::new(K::Char('u'), none, A::UpdateRuleProvider, C::Rules, "u"),
             Binding::new(K::Char('U'), none, A::UpdateAllRuleProviders, C::Rules, "U"),
+            Binding::new(K::Char('t'), none, A::TestRule, C::Rules, "t"),
             Binding::new(K::Char('h'), none, A::ToggleDisabledRules, C::Rules, "h"),
             Binding::new(K::Char('M'), none, A::CycleCoreMode, C::Rules, "M"),
             // -- tests -----------------------------------------------------
@@ -559,6 +560,7 @@ mod tests {
             Action::ToggleRule,
             Action::UpdateRuleProvider,
             Action::UpdateAllRuleProviders,
+            Action::TestRule,
             Action::ToggleDisabledRules,
             Action::RunTests,
             Action::RunAllTests,

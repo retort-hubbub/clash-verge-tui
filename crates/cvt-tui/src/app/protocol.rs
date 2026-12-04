@@ -196,6 +196,11 @@ pub enum Effect {
         /// Provider names.
         names: Vec<String>,
     },
+    /// Test which rule matches a domain, URL, or IP.
+    TestRule {
+        /// Target string to evaluate.
+        target: String,
+    },
     /// Change the core's minimum log level.
     SetCoreLogLevel(LogLevel),
     /// Change the running core's routing mode.
@@ -320,6 +325,7 @@ impl Effect {
             Self::CloseAllConnections => "close all connections",
             Self::ToggleRule { .. } => "toggle rule",
             Self::UpdateRuleProviders { .. } => "update rule sets",
+            Self::TestRule { .. } => "test rule",
             Self::SetCoreLogLevel(_) => "set log level",
             Self::SetCoreMode { .. } => "set route mode",
             Self::StartCore => "start core",
@@ -344,6 +350,25 @@ impl Effect {
 // ---------------------------------------------------------------------------
 // events coming back
 // ---------------------------------------------------------------------------
+
+/// Result of an interactive rule-matching probe shown on the Rules screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleTestSummary {
+    /// Original target tested.
+    pub target: String,
+    /// Zero-based index of the first active matched rule in the live list, if known.
+    pub matched_index: Option<usize>,
+    /// Raw text of the matched rule, if any.
+    pub matched_rule: Option<String>,
+    /// Policy or proxy group of the matched rule.
+    pub policy: Option<String>,
+    /// Active outbound selection chain resolved from `policy`.
+    pub outbound_chain: Vec<String>,
+    /// Number of opaque Geo/MRS rules encountered before the matched rule.
+    pub opaque_before_count: usize,
+    /// Copyable diagnostic lines displayed in a preview modal.
+    pub detail_lines: Vec<String>,
+}
 
 /// One entry of a [`Preview`]'s change list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -465,6 +490,8 @@ pub enum Data {
     Rules(Vec<RuleRow>),
     /// The names of the rule providers the core knows.
     RuleProviders(Vec<String>),
+    /// Outcome of testing a target against active or offline rules.
+    RuleTestResult(Box<RuleTestSummary>),
     /// One log line.
     Log(LogRow),
     /// One traffic sample.
@@ -473,6 +500,8 @@ pub enum Data {
     Memory(u64),
     /// What the supervisor reports about the core.
     Core(CoreStatus),
+    /// Whether the discovered core binary is the application-managed binary.
+    CoreManaged(bool),
     /// Routing mode reported by the running core.
     CoreMode(String),
     /// The core's version string.

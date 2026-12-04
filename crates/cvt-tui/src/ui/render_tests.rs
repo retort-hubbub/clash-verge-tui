@@ -920,3 +920,20 @@ fn profile_to_live_proxy_flow_keeps_groups_fixed_and_sorts_only_on_request() {
     assert!(sorted.find("Zulu").unwrap() < sorted.find("Alpha").unwrap());
     assert!(sorted.find("fast").unwrap() < sorted.find("slow").unwrap());
 }
+
+#[test]
+fn filtered_empty_connections_and_logs_show_inline_filter_bar_and_clear_hint() {
+    let mut app = ready(Screen::Connections);
+    app.connections.set_filter("does-not-exist");
+    let conn_view = flat(&draw(&app, 100, 30));
+    assert!(conn_view.contains("filter: does-not-exist"), "{conn_view}");
+    assert!(conn_view.contains("Esc clear"), "{conn_view}");
+    assert!(conn_view.contains("no matches for filter"), "{conn_view}");
+
+    let mut log_app = ready(Screen::Logs);
+    log_app.logs.set_filter("missing-token");
+    let log_view = flat(&draw(&log_app, 100, 30));
+    assert!(log_view.contains("filter: missing-token"), "{log_view}");
+    assert!(log_view.contains("Esc clear"), "{log_view}");
+    assert!(log_view.contains("no matches for filter"), "{log_view}");
+}

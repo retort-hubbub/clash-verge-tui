@@ -46,7 +46,7 @@ fn row(check: &TestRow, app: &App) -> Row<'static> {
         TestResult::Failed(reason) => (reason.clone(), theme.error()),
     };
     Row::new(vec![
-        Cell::from(app.tr(check.kind.label()).to_owned()).style(theme.key_label()),
+        Cell::from(app.tr(check.kind.label()).to_owned()).style(theme.text()),
         Cell::from(check.target.clone()).style(theme.dim()),
         Cell::from(value).style(style),
     ])

@@ -71,6 +71,8 @@ pub enum PromptKind {
     ProfileUrl,
     /// A full Mihomo rule for the active profile.
     Rule,
+    /// A target domain, URL, or IP to test against active rules.
+    RuleTest,
 }
 
 impl PromptKind {
@@ -84,6 +86,7 @@ impl PromptKind {
             Self::Name => "profile name",
             Self::Text => "value",
             Self::Rule => "new rule (TYPE,payload,policy)",
+            Self::RuleTest => "test target (domain, URL, or IP)",
         }
     }
 }

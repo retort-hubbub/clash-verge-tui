@@ -386,6 +386,10 @@ pub enum ConnectionsCommand {
         /// Show at most this many, most recent first
         #[arg(long, value_name = "N")]
         limit: Option<usize>,
+
+        /// Filter connections (multi-keyword AND, -negation, prefix:value)
+        #[arg(long, value_name = "QUERY")]
+        filter: Option<String>,
     },
 
     /// Close one connection, or every connection
@@ -431,6 +435,32 @@ pub enum RulesCommand {
     UpdateProviders {
         /// Provider name; omit to refresh all of them
         name: Option<String>,
+    },
+
+    /// Test which rule matches a domain, URL, or IP
+    Test {
+        /// Target domain, URL, host:port, or IP address
+        target: String,
+
+        /// Override destination port
+        #[arg(long, value_name = "PORT")]
+        port: Option<u16>,
+
+        /// Source IP address for SRC-IP-CIDR rules
+        #[arg(long, value_name = "IP")]
+        src_ip: Option<String>,
+
+        /// Process name or path for PROCESS-NAME / PROCESS-PATH rules
+        #[arg(long, value_name = "NAME")]
+        process: Option<String>,
+
+        /// Transport network (tcp or udp)
+        #[arg(long, value_name = "NET")]
+        network: Option<String>,
+
+        /// Skip live Mihomo DNS resolution for domain targets
+        #[arg(long)]
+        no_dns: bool,
     },
 }
 
@@ -686,6 +716,13 @@ mod tests {
             &["cvt", "proxies", "unpin", "PROXY"],
             &["cvt", "connections", "list"],
             &["cvt", "connections", "list", "--limit", "20"],
+            &[
+                "cvt",
+                "connections",
+                "list",
+                "--filter",
+                "host:example.com -udp",
+            ],
             &["cvt", "connections", "close", "abc"],
             &["cvt", "connections", "close", "--all"],
             &["cvt", "rules", "list"],
@@ -694,6 +731,16 @@ mod tests {
             &["cvt", "rules", "providers"],
             &["cvt", "rules", "update-providers"],
             &["cvt", "rules", "update-providers", "reject"],
+            &["cvt", "rules", "test", "example.com"],
+            &[
+                "cvt",
+                "rules",
+                "test",
+                "https://api.github.com:8443/v1",
+                "--port",
+                "443",
+                "--no-dns",
+            ],
             &["cvt", "test", "delay", "--group", "PROXY"],
             &["cvt", "test", "delay", "--all"],
             &["cvt", "test", "dns", "example.com"],

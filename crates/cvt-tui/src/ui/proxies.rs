@@ -58,7 +58,7 @@ fn row(node: &NodeRow, app: &App) -> Row<'static> {
     let name_style = if node.active {
         theme.emphasis()
     } else {
-        theme.key_label()
+        theme.text()
     };
     // Some terminals count emoji variation selectors as an extra cell while
     // Ratatui counts the grapheme as one. Strip the selector for display only:
@@ -96,7 +96,7 @@ fn row(node: &NodeRow, app: &App) -> Row<'static> {
     Row::new(vec![
         name,
         Cell::from(group).style(theme.dim()),
-        Cell::from(kind).style(theme.key_label()),
+        Cell::from(kind).style(theme.text()),
         Cell::from(w::delay_span(node.delay, theme)),
         state,
     ])

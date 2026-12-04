@@ -53,7 +53,18 @@ impl LogRow {
 
 impl Filterable for LogRow {
     fn matches_filter(&self, needle: &str) -> bool {
-        contains_ignore_case(&self.message, needle) || contains_ignore_case(&self.level, needle)
+        crate::state::matches_query(
+            needle,
+            &[&self.at, &self.level, &self.message],
+            &[
+                ("level", &self.level),
+                ("lvl", &self.level),
+                ("time", &self.at),
+                ("at", &self.at),
+                ("msg", &self.message),
+                ("message", &self.message),
+            ],
+        )
     }
 }
 
@@ -409,11 +420,29 @@ impl ConnectionRow {
 
 impl Filterable for ConnectionRow {
     fn matches_filter(&self, needle: &str) -> bool {
-        contains_ignore_case(&self.destination, needle)
-            || contains_ignore_case(&self.process, needle)
-            || contains_ignore_case(&self.rule, needle)
-            || contains_ignore_case(&self.chain, needle)
-            || contains_ignore_case(&self.network, needle)
+        crate::state::matches_query(
+            needle,
+            &[
+                &self.destination,
+                &self.process,
+                &self.rule,
+                &self.chain,
+                &self.network,
+                &self.id,
+            ],
+            &[
+                ("host", &self.destination),
+                ("dst", &self.destination),
+                ("proc", &self.process),
+                ("process", &self.process),
+                ("rule", &self.rule),
+                ("chain", &self.chain),
+                ("chains", &self.chain),
+                ("net", &self.network),
+                ("network", &self.network),
+                ("id", &self.id),
+            ],
+        )
     }
 }
 

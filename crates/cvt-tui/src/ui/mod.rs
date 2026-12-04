@@ -32,7 +32,7 @@ mod render_tests;
 
 use cvt_core::mihomo::supervisor::CoreStatus;
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout, Position, Rect};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Clear, List, ListState, Paragraph, Tabs, Wrap};
 use unicode_width::UnicodeWidthStr;
@@ -103,7 +103,7 @@ fn tab_bar(frame: &mut Frame<'_>, area: Rect, app: &App) {
                     if at == index {
                         app.theme.tab_active()
                     } else {
-                        app.theme.key_label()
+                        app.theme.text()
                     },
                 ),
             ])
@@ -112,7 +112,7 @@ fn tab_bar(frame: &mut Frame<'_>, area: Rect, app: &App) {
     frame.render_widget(
         Tabs::new(titles)
             .select(index)
-            .divider(" ")
+            .divider("│")
             .highlight_style(ratatui::style::Style::default()),
         chunks[0],
     );
@@ -195,11 +195,14 @@ pub(crate) fn table_rows_area(app: &App) -> Option<Rect> {
     };
     let content = Rect::new(0, 1, app.viewport.0, app.viewport.1.saturating_sub(2));
     let (list, _) = w::list_and_detail(content, detail_height);
+    let has_filter_bar = !app.active_filter().is_empty() && list.height >= 6;
+    let top_skip = if has_filter_bar { 3 } else { 2 };
+    let chrome = if has_filter_bar { 4 } else { 3 };
     Some(Rect::new(
         list.x.saturating_add(1),
-        list.y.saturating_add(2),
+        list.y.saturating_add(top_skip),
         list.width.saturating_sub(2),
-        list.height.saturating_sub(3),
+        list.height.saturating_sub(chrome),
     ))
 }
 
@@ -367,9 +370,9 @@ fn prompt(frame: &mut Frame<'_>, area: Rect, app: &App, label: &str, value: &str
         under = ' ';
     }
     let line = Line::from(vec![
-        Span::styled(format!(" {before}"), app.theme.key_label()),
+        Span::styled(format!(" {before}"), app.theme.text()),
         Span::styled(under.to_string(), app.theme.selection()),
-        Span::styled(after, app.theme.key_label()),
+        Span::styled(after, app.theme.text()),
     ]);
     let buttons = Line::from(vec![
         Span::styled(app.tr(" [Enter] accept "), app.theme.ok()),
@@ -444,14 +447,14 @@ fn confirm(frame: &mut Frame<'_>, area: Rect, app: &App, question: &str, action:
     );
     frame.render_widget(
         Paragraph::new(question)
-            .style(app.theme.key_label())
+            .style(app.theme.text())
             .wrap(Wrap { trim: true }),
         question_area,
     );
     let buttons = Line::from(vec![
         Span::styled(app.tr(" [y] yes "), app.theme.error()),
-        Span::styled("   ", app.theme.key_label()),
-        Span::styled(app.tr("[n] no "), app.theme.key_label()),
+        Span::styled("   ", app.theme.dim()),
+        Span::styled(app.tr("[n] no "), app.theme.text()),
     ]);
     frame.render_widget(
         Paragraph::new(buttons),
@@ -539,6 +542,80 @@ fn picker(
     frame.render_stateful_widget(list, popup, &mut state);
 }
 
+/// Interactive region of an open modal popup (`Message` / `Preview`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OverlayHit {
+    /// Bottom `[y copy]` button.
+    Copy,
+    /// Bottom `[Esc close]` button.
+    Close,
+    /// Inside the popup body (kept open so text selection stays safe).
+    Body,
+    /// Outside the popup frame (dismisses).
+    Outside,
+}
+
+/// Hit-test mouse clicks against a `Message` or `Preview` modal.
+#[must_use]
+pub(crate) fn overlay_mouse_hit(app: &App, column: u16, row: u16) -> Option<OverlayHit> {
+    let area = Rect::new(0, 0, app.viewport.0, app.viewport.1);
+    let popup = match &app.overlay {
+        Some(Overlay::Message { text, .. }) => message_popup_rect(area, text),
+        Some(Overlay::Preview { lines, .. }) => preview_popup_rect(area, lines),
+        _ => return None,
+    };
+    if !popup.contains(Position::new(column, row)) {
+        return Some(OverlayHit::Outside);
+    }
+    if row == popup.bottom().saturating_sub(1) {
+        let (_, copy_range, close_range) = popup_bottom_parts(app, popup.width);
+        let rel = column.saturating_sub(popup.x.saturating_add(1));
+        if (copy_range.0..copy_range.1).contains(&rel) {
+            return Some(OverlayHit::Copy);
+        }
+        if (close_range.0..close_range.1).contains(&rel) {
+            return Some(OverlayHit::Close);
+        }
+    }
+    Some(OverlayHit::Body)
+}
+
+fn popup_bottom_parts(app: &App, width: u16) -> (Line<'static>, (u16, u16), (u16, u16)) {
+    let copy_label = if app.overlay_copied {
+        format!("[{}]", app.tr("✓ copied"))
+    } else {
+        format!("[{}]", app.tr("y copy"))
+    };
+    let copy_style = if app.overlay_copied {
+        app.theme.ok()
+    } else {
+        app.theme.info()
+    };
+    let close_label = format!("[{}]", app.tr("Esc close"));
+    let scroll_prefix = if width >= 48 {
+        format!(" {} · ", app.tr("j/k scroll"))
+    } else {
+        " ".to_owned()
+    };
+    let prefix_w = u16::try_from(scroll_prefix.width()).unwrap_or(0);
+    let copy_w = u16::try_from(copy_label.width()).unwrap_or(0);
+    let sep_w = 2u16;
+    let close_w = u16::try_from(close_label.width()).unwrap_or(0);
+
+    let copy_range = (prefix_w, prefix_w.saturating_add(copy_w));
+    let close_start = copy_range.1.saturating_add(sep_w);
+    let close_range = (close_start, close_start.saturating_add(close_w));
+
+    let line = Line::from(vec![
+        Span::styled(scroll_prefix, app.theme.dim()),
+        Span::styled(copy_label, copy_style),
+        Span::raw("  "),
+        Span::styled(close_label, app.theme.dim()),
+        Span::raw(" "),
+    ]);
+    (line, copy_range, close_range)
+}
+
 /// A modal popup displaying a full status or error message.
 fn message_popup(
     frame: &mut Frame<'_>,
@@ -569,14 +646,11 @@ fn message_popup(
         .border_style(border_style)
         .title(Line::from(format!(" {} ", app.tr(title))))
         .title_style(border_style)
-        .title_bottom(Line::from(format!(
-            " {} ",
-            app.tr("j/k scroll · PgUp/PgDn page · Esc close")
-        )));
+        .title_bottom(popup_bottom_parts(app, popup.width).0);
 
     frame.render_widget(
         Paragraph::new(format!("{marker}{text}"))
-            .style(app.theme.key_label())
+            .style(app.theme.text())
             .wrap(Wrap { trim: true })
             .block(block)
             .scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0)),
@@ -659,13 +733,8 @@ fn preview(
             .map(|line| Line::from(line.clone()))
             .collect::<Vec<_>>(),
     );
-    let block = w::panel(Line::from(format!(" {} ", app.tr(title))), app.theme).title_bottom(
-        Line::from(format!(
-            " {} ",
-            app.tr("j/k scroll · PgUp/PgDn page · Esc close")
-        ))
-        .style(app.theme.key_label()),
-    );
+    let block = w::panel(Line::from(format!(" {} ", app.tr(title))), app.theme)
+        .title_bottom(popup_bottom_parts(app, popup.width).0);
     let offset = u16::try_from(scroll).unwrap_or(u16::MAX);
     frame.render_widget(
         Paragraph::new(text)

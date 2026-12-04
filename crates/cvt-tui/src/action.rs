@@ -217,6 +217,8 @@ pub enum Action {
     UpdateRuleProvider,
     /// Update every rule provider.
     UpdateAllRuleProviders,
+    /// Interactively test which rule matches a domain, URL, or IP.
+    TestRule,
     /// Show or hide disabled rules.
     ToggleDisabledRules,
 
@@ -317,6 +319,7 @@ impl Action {
             Self::ToggleRule => "toggle",
             Self::UpdateRuleProvider => "update set",
             Self::UpdateAllRuleProviders => "update sets",
+            Self::TestRule => "test rule",
             Self::ToggleDisabledRules => "toggle disabled",
             Self::RunTests => "run",
             Self::RunAllTests => "run all",
@@ -405,6 +408,7 @@ impl Action {
             Self::ToggleRule => "enable or disable this rule in the running core",
             Self::UpdateRuleProvider => "download this rule set again",
             Self::UpdateAllRuleProviders => "download every rule set again",
+            Self::TestRule => "test which rule matches a domain, URL, or IP",
             Self::ToggleDisabledRules => "show or hide disabled rules in the list",
             Self::RunTests => "run the highlighted test",
             Self::RunAllTests => "run all unlock checks",
@@ -495,6 +499,7 @@ impl Action {
             | Self::ToggleRule
             | Self::UpdateRuleProvider
             | Self::UpdateAllRuleProviders
+            | Self::TestRule
             | Self::ToggleDisabledRules => "Rules",
             Self::RunTests | Self::RunAllTests | Self::CancelTests | Self::ClearTestResults => {
                 "Tests"
@@ -635,6 +640,7 @@ mod tests {
             Action::ToggleRule,
             Action::UpdateRuleProvider,
             Action::UpdateAllRuleProviders,
+            Action::TestRule,
             Action::ToggleDisabledRules,
             Action::RunTests,
             Action::RunAllTests,

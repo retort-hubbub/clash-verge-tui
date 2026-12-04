@@ -302,6 +302,15 @@ impl App {
                 }
                 vec![Effect::UpdateRuleProviders { names: Vec::new() }]
             }
+            Action::TestRule => {
+                let seed = self
+                    .last_rule_test
+                    .as_ref()
+                    .map(|summary| summary.target.clone())
+                    .unwrap_or_default();
+                self.open_prompt(PromptKind::RuleTest, seed);
+                Vec::new()
+            }
             Action::ToggleDisabledRules => {
                 self.show_disabled_rules = !self.show_disabled_rules;
                 self.rebuild_rules();

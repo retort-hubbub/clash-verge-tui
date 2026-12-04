@@ -50,7 +50,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, app: &App) {
 
 fn row(profile: &ProfileRow, app: &App) -> Row<'static> {
     let style = if profile.is_usable() {
-        app.theme.key_label()
+        app.theme.text()
     } else {
         app.theme.disabled()
     };

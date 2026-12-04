@@ -84,6 +84,7 @@ const LOG_LEVELS: &[&str] = &["silent", "error", "warning", "info", "debug"];
 const LANGUAGES: &[&str] = &["en", "zh-CN"];
 const LOGIN_AUTOSTART: &[&str] = &["off", "systemd", "KDE", "GNOME"];
 const TUN_CHOICES: &[&str] = &["profile", "on", "off"];
+const THEME_PRESETS: &[&str] = &cvt_core::settings::ThemePreset::ALL;
 
 /// Every setting the screen offers, with its current value.
 #[must_use]
@@ -233,6 +234,16 @@ pub fn setting_rows(settings: &Settings) -> Vec<SettingRow> {
             editable: yes_no(settings.ui.color),
             help: "turn colours off for a monochrome terminal",
             kind: SettingKind::Bool,
+        },
+        SettingRow {
+            key: "ui.theme",
+            label: "theme preset",
+            value: settings.ui.theme.as_str().to_owned(),
+            editable: settings.ui.theme.as_str().to_owned(),
+            help: "colour palette preset used across panels and badges",
+            kind: SettingKind::Choice {
+                options: THEME_PRESETS,
+            },
         },
         SettingRow {
             key: "test.url",

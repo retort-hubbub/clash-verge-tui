@@ -167,6 +167,64 @@ impl Language {
     }
 }
 
+/// Visual colour palette presets available in the terminal interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemePreset {
+    /// Native ANSI terminal palette.
+    #[default]
+    Default,
+    /// Deep oceanic cyan and slate accents.
+    Ocean,
+    /// Arctic cool-blue Nord palette.
+    Nord,
+    /// Warm retro Gruvbox palette.
+    Gruvbox,
+    /// Pastel Catppuccin Mocha palette.
+    Catppuccin,
+    /// Crisp high-contrast palette for maximum legibility.
+    HighContrast,
+}
+
+impl ThemePreset {
+    /// Every preset in settings picker order.
+    pub const ALL: [&'static str; 6] = [
+        "default",
+        "ocean",
+        "nord",
+        "gruvbox",
+        "catppuccin",
+        "high-contrast",
+    ];
+
+    /// Stable serialized / picker name of this preset.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Ocean => "ocean",
+            Self::Nord => "nord",
+            Self::Gruvbox => "gruvbox",
+            Self::Catppuccin => "catppuccin",
+            Self::HighContrast => "high-contrast",
+        }
+    }
+
+    /// Parse a preset name (case-insensitive).
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "default" => Some(Self::Default),
+            "ocean" => Some(Self::Ocean),
+            "nord" => Some(Self::Nord),
+            "gruvbox" => Some(Self::Gruvbox),
+            "catppuccin" => Some(Self::Catppuccin),
+            "high-contrast" | "highcontrast" => Some(Self::HighContrast),
+            _ => None,
+        }
+    }
+}
+
 /// Terminal presentation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -181,6 +239,9 @@ pub struct UiSettings {
     pub show_footer: bool,
     /// Use colour; disable for a monochrome terminal or a pipe.
     pub color: bool,
+    /// Colour palette preset applied when [`Self::color`] is enabled.
+    #[serde(default)]
+    pub theme: ThemePreset,
 }
 
 impl Default for UiSettings {
@@ -191,6 +252,7 @@ impl Default for UiSettings {
             log_level: LogLevel::Info,
             show_footer: true,
             color: true,
+            theme: ThemePreset::default(),
         }
     }
 }

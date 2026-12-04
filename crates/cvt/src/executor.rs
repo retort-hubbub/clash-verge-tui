@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use cvt_core::mihomo::client::Client;
-use cvt_core::mihomo::types::ConfigPatch;
+use cvt_core::mihomo::types::{ConfigPatch, LogLevel};
 use cvt_core::profile::item::{PrfItem, ProfileType};
 use cvt_core::{AppPaths, Error, Service};
 use cvt_tui::row::{ProfileRow, TestKind};
@@ -61,6 +61,10 @@ pub struct Executor {
     /// Whether the live stream has been started, so it starts once rather than
     /// once per refresh.
     streaming: Arc<AtomicBool>,
+    /// Bumped when log level or stream selection changes so the live stream restarts.
+    stream_epoch: Arc<AtomicU64>,
+    /// Runtime log level requested for the live stream (may differ before settings are saved).
+    stream_log_level: Arc<Mutex<Option<LogLevel>>>,
     /// Last public-IP request, to avoid polling an external service each UI tick.
     ip_last_fetch: Arc<Mutex<Option<Instant>>>,
     /// Discard IP lookups started before a routing change.
@@ -84,6 +88,8 @@ impl Executor {
             starting: Arc::new(AtomicBool::new(false)),
             test_epoch: Arc::new(AtomicU64::new(0)),
             streaming: Arc::new(AtomicBool::new(false)),
+            stream_epoch: Arc::new(AtomicU64::new(0)),
+            stream_log_level: Arc::new(Mutex::new(None)),
             ip_last_fetch: Arc::new(Mutex::new(None)),
             ip_epoch: Arc::new(AtomicU64::new(0)),
         }
@@ -315,6 +321,16 @@ impl Executor {
             Effect::UpdateRuleProviders { names } => self.spawn_net(
                 sink,
                 move |client| async move {
+                    let names = if names.is_empty() {
+                        client
+                            .rule_providers()
+                            .await?
+                            .providers
+                            .into_keys()
+                            .collect()
+                    } else {
+                        names
+                    };
                     let mut updated = 0;
                     for name in &names {
                         client.update_rule_provider(name).await?;
@@ -324,22 +340,46 @@ impl Executor {
                 },
                 |count| Event::Done(Done::RuleProvidersUpdated { count }),
             ),
-            Effect::SetCoreLogLevel(level) => self.spawn_net(
-                sink,
-                move |client| async move {
-                    let patch = ConfigPatch {
-                        log_level: Some(level.as_str().to_owned()),
-                        ..ConfigPatch::default()
-                    };
-                    client.patch_configs(&patch).await
-                },
-                move |()| {
-                    Event::Data(Data::Notice(format!(
-                        "core log level is {}",
-                        level.as_str()
-                    )))
-                },
-            ),
+            Effect::TestRule { target } => {
+                let paths = self.with_service(|service| service.paths().clone());
+                let client = self.client().ok();
+                let sink = sink.clone();
+                tokio::spawn(async move {
+                    let options = crate::commands::rules::RuleTestOptions::from_target(target);
+                    match crate::commands::rules::evaluate_target(&paths, client, options).await {
+                        Ok(report) => {
+                            let summary = crate::commands::rules::format_summary(&report);
+                            let _ = sink.send(Event::Data(Data::RuleTestResult(Box::new(summary))));
+                        }
+                        Err(error) => {
+                            let _ = sink.send(Event::Failed(error.to_string()));
+                        }
+                    }
+                });
+            }
+            Effect::SetCoreLogLevel(level) => {
+                *self
+                    .stream_log_level
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(level);
+                self.stream_epoch.fetch_add(1, Ordering::SeqCst);
+                self.spawn_net(
+                    sink,
+                    move |client| async move {
+                        let patch = ConfigPatch {
+                            log_level: Some(level.as_str().to_owned()),
+                            ..ConfigPatch::default()
+                        };
+                        client.patch_configs(&patch).await
+                    },
+                    move |()| {
+                        Event::Data(Data::Notice(format!(
+                            "core log level is {}",
+                            level.as_str()
+                        )))
+                    },
+                );
+            }
             Effect::SetCoreMode { mode } => {
                 self.invalidate_ip();
                 self.spawn_net(

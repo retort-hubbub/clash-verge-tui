@@ -58,8 +58,8 @@ pub use navigation::ConnectionSort;
 use navigation::Rows;
 pub use overlay::{Overlay, PromptKind, Status, StatusKind};
 pub use protocol::{
-    Data, Done, Effect, Event, IpInfo, Preview, PreviewChange, PreviewFinding, SpeedMode,
-    UpdateRelease,
+    Data, Done, Effect, Event, IpInfo, Preview, PreviewChange, PreviewFinding, RuleTestSummary,
+    SpeedMode, UpdateRelease,
 };
 pub use settings::{SettingKind, SettingRow, setting_rows};
 use settings::{set_setting_choice, set_setting_text};
@@ -119,6 +119,8 @@ pub struct App {
     pub metrics: Metrics,
     /// What the supervisor last reported.
     pub core: CoreStatus,
+    /// Whether the active core binary is the application-managed copy.
+    pub core_managed: Option<bool>,
     /// Routing mode reported by Mihomo's live configuration.
     pub core_mode: Option<String>,
     /// The core's version, once the binary has read it.
@@ -171,6 +173,10 @@ pub struct App {
     expanded: Vec<String>,
     all_rules: Vec<RuleRow>,
     rule_providers: Vec<String>,
+    /// Latest interactive rule test summary, shown on the Rules screen.
+    pub last_rule_test: Option<RuleTestSummary>,
+    /// Whether the currently open copyable overlay was just copied.
+    pub overlay_copied: bool,
     queue: VecDeque<usize>,
     in_flight: Option<usize>,
     frozen: Option<usize>,
@@ -269,6 +275,7 @@ impl App {
             logs: LogBuffer::new(LOG_CAPACITY),
             metrics: Metrics::new(METRIC_SAMPLES),
             core: CoreStatus::Stopped,
+            core_managed: None,
             core_mode: None,
             version: None,
             ip_info: None,
@@ -301,6 +308,8 @@ impl App {
             expanded: Vec::new(),
             all_rules: Vec::new(),
             rule_providers: Vec::new(),
+            last_rule_test: None,
+            overlay_copied: false,
             queue: VecDeque::new(),
             in_flight: None,
             frozen: None,
@@ -408,6 +417,16 @@ impl App {
         self.active_rows().map_or_else(String::new, Rows::filter)
     }
 
+    /// `(shown, total)` row counts for the current screen, used in filter bars.
+    #[must_use]
+    pub fn filter_counts(&self) -> (usize, usize) {
+        if self.screen == Screen::Logs {
+            return (self.logs.filtered().len(), self.logs.len());
+        }
+        self.active_rows()
+            .map_or((0, 0), |rows| (rows.len(), rows.total()))
+    }
+
     /// The log lines the screen should show, and how many newer ones it hides.
     ///
     /// Stopping the follow does not discard anything: the window simply stops
@@ -444,7 +463,8 @@ impl App {
 
     /// Handle one event, and return what the binary should do about it.
     pub fn on_event(&mut self, event: Event) -> Vec<Effect> {
-        match event {
+        let prev_overlay = self.overlay.as_ref().map(Overlay::title);
+        let effects = match event {
             Event::Key(key) => self.on_key(key),
             Event::Mouse(mouse) => self.on_mouse(mouse),
             Event::Tick => self.on_tick(),
@@ -462,7 +482,11 @@ impl App {
                 self.set_status(StatusKind::Error, message);
                 Vec::new()
             }
+        };
+        if self.overlay.as_ref().map(Overlay::title) != prev_overlay {
+            self.overlay_copied = false;
         }
+        effects
     }
 
     /// Handle a frame tick.

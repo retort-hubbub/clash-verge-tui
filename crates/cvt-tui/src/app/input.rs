@@ -57,6 +57,19 @@ impl App {
                     self.inspect_core_summary();
                     return Vec::new();
                 }
+                if let Some(hit) = crate::ui::widgets::filter_bar_hit(self, mouse.column, mouse.row)
+                {
+                    self.last_table_click = None;
+                    return match hit {
+                        crate::ui::widgets::FilterBarHit::Clear => {
+                            self.cancel_scope();
+                            Vec::new()
+                        }
+                        crate::ui::widgets::FilterBarHit::Edit => {
+                            self.dispatch(Action::Search, false)
+                        }
+                    };
+                }
                 if self.screen == Screen::Home {
                     self.last_table_click = None;
                     self.inspect_home();
@@ -229,7 +242,14 @@ impl App {
                     }
                 }
                 Overlay::Preview { .. } | Overlay::Message { .. } => {
-                    self.overlay = None;
+                    match crate::ui::overlay_mouse_hit(self, mouse.column, mouse.row) {
+                        Some(crate::ui::OverlayHit::Copy) => return self.copy_selection(),
+                        Some(crate::ui::OverlayHit::Close | crate::ui::OverlayHit::Outside) => {
+                            self.overlay = None;
+                            self.overlay_copied = false;
+                        }
+                        Some(crate::ui::OverlayHit::Body) | None => {}
+                    }
                 }
             }
             return Vec::new();
@@ -339,6 +359,14 @@ impl App {
                             selected: last,
                         });
                     }
+                    KeyCode::Char('y' | 'c') => {
+                        self.overlay = Some(Overlay::Picker {
+                            title,
+                            items,
+                            selected,
+                        });
+                        return self.copy_selection();
+                    }
                     _ => {
                         self.overlay = Some(Overlay::Picker {
                             title,
@@ -354,6 +382,14 @@ impl App {
                 lines,
                 scroll,
             } => {
+                if matches!(key.code, KeyCode::Char('y' | 'c')) {
+                    self.overlay = Some(Overlay::Preview {
+                        title,
+                        lines,
+                        scroll,
+                    });
+                    return self.copy_selection();
+                }
                 let last = crate::ui::preview_scroll_limit(self.viewport, &lines);
                 let page = crate::ui::preview_page_rows(self.viewport, &lines);
                 let next = match key.code {
@@ -369,11 +405,14 @@ impl App {
                     _ => Some(scroll),
                 };
                 match next {
-                    Some(scroll) => {
+                    Some(new_scroll) => {
+                        if new_scroll != scroll {
+                            self.overlay_copied = false;
+                        }
                         self.overlay = Some(Overlay::Preview {
                             title,
                             lines,
-                            scroll,
+                            scroll: new_scroll,
                         });
                     }
                     None => self.set_status(StatusKind::Info, "preview closed"),
@@ -386,6 +425,15 @@ impl App {
                 kind,
                 scroll,
             } => {
+                if matches!(key.code, KeyCode::Char('y' | 'c')) {
+                    self.overlay = Some(Overlay::Message {
+                        title,
+                        text,
+                        kind,
+                        scroll,
+                    });
+                    return self.copy_selection();
+                }
                 let limit = crate::ui::message_scroll_limit(self.viewport, &text);
                 let next = match key.code {
                     KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => return Vec::new(),
@@ -397,6 +445,9 @@ impl App {
                     KeyCode::End => limit,
                     _ => scroll,
                 };
+                if next != scroll {
+                    self.overlay_copied = false;
+                }
                 self.overlay = Some(Overlay::Message {
                     title,
                     text,
@@ -563,6 +614,17 @@ impl App {
                 }
                 vec![Effect::AddProfileRule {
                     rule: rule.to_owned(),
+                }]
+            }
+            PromptKind::RuleTest => {
+                let target = value.trim();
+                if let Err(err) = cvt_core::model::rule_matcher::RuleQuery::parse_target(target) {
+                    self.reopen_prompt(kind, value, &err);
+                    return Vec::new();
+                }
+                self.set_status(StatusKind::Info, "testing rule...");
+                vec![Effect::TestRule {
+                    target: target.to_owned(),
                 }]
             }
             PromptKind::Text => self.commit_text_setting(value),

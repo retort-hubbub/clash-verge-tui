@@ -91,6 +91,11 @@ fn set_setting_text_inner(settings: &mut Settings, key: &str, text: &str) -> Res
                 LogLevel::parse(text).ok_or_else(|| "invalid log level".to_owned())?;
             Ok(())
         }
+        "ui.theme" => {
+            settings.ui.theme = cvt_core::settings::ThemePreset::parse(text)
+                .ok_or_else(|| "unsupported theme preset".to_owned())?;
+            Ok(())
+        }
         "core.login_autostart" => {
             use cvt_core::settings::LoginAutostart;
             settings.core.login_autostart = match text {
@@ -246,7 +251,7 @@ impl App {
 
     /// Apply a settings change to everything it affects.
     pub(super) fn after_settings_change(&mut self) -> Vec<Effect> {
-        self.theme = Theme::from_settings(self.settings.ui.color);
+        self.theme = Theme::from_ui(self.settings.ui.color, self.settings.ui.theme);
         self.rebuild_settings_rows();
         if self.settings.ui.log_level == self.log_level {
             return Vec::new();

@@ -34,6 +34,134 @@ pub fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
     haystack.to_lowercase().contains(&needle.to_lowercase())
 }
 
+/// Evaluate a structured search query across default and named fields.
+///
+/// Supports whitespace-separated keywords (ANDed together), `"quoted phrases"`,
+/// `-negation` (`-udp`, `-host:google`), and `prefix:value` field selectors.
+/// Unrecognized prefixes fall back to matching the full token against
+/// `default_fields` so `host:port` and URLs work without quoting.
+#[must_use]
+pub fn matches_query(query: &str, default_fields: &[&str], named_fields: &[(&str, &str)]) -> bool {
+    let tokens = split_query_tokens(query);
+    if tokens.is_empty() {
+        return true;
+    }
+    for (negated, term) in tokens {
+        let matched = if let Some((prefix, value)) = term.split_once(':') {
+            let matching_fields: Vec<&str> = named_fields
+                .iter()
+                .filter(|(name, _)| name.eq_ignore_ascii_case(prefix))
+                .map(|(_, val)| *val)
+                .collect();
+            if matching_fields.is_empty() {
+                default_fields
+                    .iter()
+                    .any(|field| contains_ignore_case(field, &term))
+            } else if value.is_empty() {
+                true
+            } else {
+                matching_fields
+                    .iter()
+                    .any(|field| contains_ignore_case(field, value))
+            }
+        } else {
+            default_fields
+                .iter()
+                .any(|field| contains_ignore_case(field, &term))
+        };
+        if negated {
+            if matched {
+                return false;
+            }
+        } else if !matched {
+            return false;
+        }
+    }
+    true
+}
+
+/// Extract positive (non-negated) keyword substrings to highlight in rendered rows.
+#[must_use]
+pub fn positive_keywords(query: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (negated, term) in split_query_tokens(query) {
+        if negated {
+            continue;
+        }
+        let kw = if let Some((prefix, value)) = term.split_once(':')
+            && matches!(
+                prefix.to_ascii_lowercase().as_str(),
+                "host"
+                    | "dst"
+                    | "proc"
+                    | "process"
+                    | "rule"
+                    | "chain"
+                    | "chains"
+                    | "net"
+                    | "network"
+                    | "id"
+                    | "level"
+                    | "lvl"
+                    | "time"
+                    | "at"
+                    | "msg"
+                    | "message"
+            ) {
+            value.to_owned()
+        } else {
+            term
+        };
+        if !kw.is_empty() && !out.contains(&kw) {
+            out.push(kw);
+        }
+    }
+    out
+}
+
+fn split_query_tokens(query: &str) -> Vec<(bool, String)> {
+    let mut tokens = Vec::new();
+    let mut chars = query.chars().peekable();
+    while let Some(&ch) = chars.peek() {
+        if ch.is_whitespace() {
+            chars.next();
+            continue;
+        }
+        let negated = if ch == '-' {
+            chars.next();
+            if chars.peek().is_none_or(|c| c.is_whitespace()) {
+                tokens.push((false, "-".to_owned()));
+                continue;
+            }
+            true
+        } else {
+            false
+        };
+        let mut token = String::new();
+        while let Some(&next) = chars.peek() {
+            if next.is_whitespace() {
+                break;
+            }
+            if next == '"' {
+                chars.next();
+                for inner in chars.by_ref() {
+                    if inner == '"' {
+                        break;
+                    }
+                    token.push(inner);
+                }
+            } else {
+                token.push(next);
+                chars.next();
+            }
+        }
+        if !token.is_empty() {
+            tokens.push((negated, token));
+        }
+    }
+    tokens
+}
+
 /// A selectable, scrollable, filterable list.
 ///
 /// `T` owns the rows; the visible set is a list of indices into it, so
@@ -953,5 +1081,34 @@ mod tests {
         assert_eq!(human_age(60), "1m ago");
         assert_eq!(human_age(7200), "2h ago");
         assert_eq!(human_age(86_400 * 3), "3d ago");
+    }
+
+    #[test]
+    fn query_matcher_supports_multi_keyword_negation_and_field_prefixes() {
+        let default = [
+            "api.github.com:443",
+            "firefox",
+            "tcp",
+            "DOMAIN-SUFFIX,github.com",
+        ];
+        let named = [
+            ("host", "api.github.com:443"),
+            ("proc", "firefox"),
+            ("net", "tcp"),
+            ("rule", "DOMAIN-SUFFIX,github.com"),
+        ];
+
+        assert!(matches_query("github firefox", &default, &named));
+        assert!(!matches_query("github chrome", &default, &named));
+        assert!(matches_query("github -udp", &default, &named));
+        assert!(!matches_query("github -tcp", &default, &named));
+        assert!(matches_query("proc:fire host:github.com", &default, &named));
+        assert!(!matches_query("proc:github", &default, &named));
+        // Unknown prefix keeps host:port literal semantics.
+        assert!(matches_query("github.com:443", &default, &named));
+        assert_eq!(
+            positive_keywords("proc:firefox github -udp"),
+            vec!["firefox", "github"]
+        );
     }
 }

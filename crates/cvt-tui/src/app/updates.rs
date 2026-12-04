@@ -69,6 +69,38 @@ impl App {
             }
             Data::Rules(rows) => self.set_rules(rows),
             Data::RuleProviders(names) => self.rule_providers = names,
+            Data::RuleTestResult(summary) => {
+                if let Some(index) = summary.matched_index
+                    && let Ok(index_u32) = u32::try_from(index)
+                {
+                    if self.rules.is_filtered() {
+                        self.rules.clear_filter();
+                    }
+                    self.rules.select_by_key(index_u32, |r| r.index);
+                }
+                let status_line = match (&summary.matched_rule, &summary.policy) {
+                    (Some(_), Some(policy)) => {
+                        format!("{} → {policy}", summary.target)
+                    }
+                    _ => format!("{}: {}", self.tr("no rule matched"), summary.target),
+                };
+                self.set_status(
+                    if summary.opaque_before_count > 0 || summary.matched_rule.is_none() {
+                        StatusKind::Warning
+                    } else {
+                        StatusKind::Info
+                    },
+                    status_line,
+                );
+                let title = format!("{} — {}", self.tr("rule test"), summary.target);
+                let lines = summary.detail_lines.clone();
+                self.last_rule_test = Some(*summary);
+                self.overlay = Some(Overlay::Preview {
+                    title,
+                    lines,
+                    scroll: 0,
+                });
+            }
             Data::Log(row) => self.logs.push(row),
             Data::Traffic(sample) => self.metrics.push_traffic(sample),
             Data::Memory(bytes) => self.metrics.push_memory(bytes),
@@ -93,6 +125,7 @@ impl App {
                     ];
                 }
             }
+            Data::CoreManaged(managed) => self.core_managed = Some(managed),
             Data::CoreMode(mode) => self.core_mode = Some(mode),
             Data::Version(version) => self.version = Some(version),
             Data::IpInfo(info) => {
@@ -357,7 +390,7 @@ impl App {
             return;
         }
         self.log_level = settings.ui.log_level;
-        self.theme = Theme::from_settings(settings.ui.color && self.theme.color);
+        self.theme = Theme::from_ui(settings.ui.color && self.theme.color, settings.ui.theme);
         self.settings = settings;
         self.settings_dirty = false;
         self.rebuild_settings_rows();
